@@ -122,3 +122,31 @@ test('写入侧：subject 落库、上限 40 字、不写就是 null', async () 
     await cleanup();
   }
 });
+
+test('补主体（annotate）：只改一个字段，不动 updatedAt，留一条事件', async () => {
+  const { store, cleanup } = await makeStore();
+  try {
+    const written = await store.write({ kind: 'world', text: '0.67.0（32b7037）已 push' });
+    const before = store.byId(written.id);
+    const updatedAt = before.updatedAt;
+    const revised = before.revisedCount;
+
+    const result = await store.annotate(written.id, { subject: 'dsh-memory-loom' });
+    assert.equal(result.ok, true);
+    assert.equal(result.before, null);
+    assert.equal(result.after, 'dsh-memory-loom');
+    assert.equal(store.byId(written.id).subject, 'dsh-memory-loom');
+    assert.equal(store.byId(written.id).updatedAt, updatedAt, '补注解不算"被改写过"');
+    assert.equal(store.byId(written.id).revisedCount, revised);
+
+    const event = store.state.events.filter((item) => item.kind === 'memory.annotate').at(-1);
+    assert.equal(event.payload.after, 'dsh-memory-loom');
+
+    // 幂等与边界
+    assert.equal((await store.annotate(written.id, { subject: 'dsh-memory-loom' })).reason, 'unchanged');
+    assert.equal((await store.annotate('nope', { subject: 'x' })).reason, 'not-found');
+    assert.equal((await store.annotate(written.id, { subject: null })).after, null, '要能清掉');
+  } finally {
+    await cleanup();
+  }
+});
