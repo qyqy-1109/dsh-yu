@@ -162,6 +162,19 @@ await check('client: 页脚版本与 package.json 一致', async () => {
   }
 });
 
+/**
+ * 冻结的机制要用断言盯住，不能只写一句注释 ——
+ * 否则下一次"顺手把它接进面板"就没人拦，而它现在在真库上产出 0 组冲突（见 lib/entities.js 文件头）。
+ */
+await check('host/client: 冲突检测不进注入也不进面板（已冻结）', async () => {
+  const indexSource = await readFile(join(process.cwd(), 'lib', 'index.js'), 'utf8');
+  for (const [name, text] of [['lib/index.js', indexSource], ['lib/client.js', source]]) {
+    if (/findConflicts/.test(text) || /from '\.\/entities\.js'/.test(text)) {
+      throw new Error(`${name} 引了冲突检测：它是冻结机制，先在真库上证明有猎物再接（见 entities.js 文件头）`);
+    }
+  }
+});
+
 await check('client: 星图点选走 focusFromStar，且点击判定不依赖残留标记', () => {
   // 这两个都是踩过的坑：点星被上一次拖动的残留标记吞掉；点了星却因为筛选看不到那一行
   if (!source.includes('onSelect: focusFromStar')) throw new Error('星图点选没有接到 focusFromStar');
