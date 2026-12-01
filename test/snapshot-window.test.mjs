@@ -14,7 +14,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { MemoryStore, DEFAULTS } from '../lib/store.js';
+import { DEFAULTS, MemoryStore, looksLikeReleaseNote } from '../lib/store.js';
 import { similarity } from '../lib/text.js';
 
 async function makeStore(overrides = {}) {
@@ -81,6 +81,28 @@ test('world 满了：换掉谁必须点名（note + 事件都带 id）', async (
 
     const event = store.state.events.filter((item) => item.kind === 'world.evict').at(-1);
     assert.deepEqual(event.payload.ids, [evicted[0].id], '事件里也要点名，事后才能对账');
+  } finally {
+    await cleanup();
+  }
+});
+
+test('world 默认上限 600：不再写一条挤一条', async () => {
+  assert.equal(DEFAULTS.maxWorld, 600, '240 是按"常驻池"拍的，world 实际只按相关度注入 topK');
+});
+
+test('发布记录提示：版本号 + 已 push 会提醒，普通方法结论不提醒', async () => {
+  assert.equal(looksLikeReleaseNote('0.76.0（abc1234）已 push：world 上限提到 600'), true);
+  assert.equal(looksLikeReleaseNote('world 里的版本记录应该分流到 fact，别占知识池名额'), false);
+  assert.equal(looksLikeReleaseNote('0.72.0 落地，超限拒写'), true);
+  const { store, cleanup } = await makeStore();
+  try {
+    const release = await store.write({ kind: 'world', text: '0.76.0（abc1234）已 push：world 上限提到 600' });
+    assert.ok(release.notes.some((note) => note.includes('发布记录')), '这类只活一次的发布记录要被点出来');
+    const event = store.state.events.filter((item) => item.kind === 'world.release-note').at(-1);
+    assert.equal(event?.payload.id, release.id);
+
+    const method = await store.write({ kind: 'world', text: 'world 里的版本记录应该分流到 fact，别占知识池名额' });
+    assert.equal(method.notes.some((note) => note.includes('发布记录')), false, '提到"版本"但没说已 push，不是发布记录');
   } finally {
     await cleanup();
   }
