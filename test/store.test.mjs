@@ -311,6 +311,73 @@ test('查重不能吞掉否定或编号：相似度高但极性/编号不同必�
   await rm(dir, { recursive: true, force: true });
 });
 
+test('跨 kind 近重复：不合并，但写入结果里必须说出来（原来静默通过）', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'loom-crosskind-'));
+  const store = new MemoryStore({ storePath: join(dir, 'store.json') });
+  await store.open();
+
+  const text = '记忆库每轮对话都在长，打包只是某一刻的快照';
+  const a = await store.write({ kind: 'fact', text, source: 't' });
+  assert.equal(a.status, 'created');
+  assert.equal(a.notes.some((n) => n.includes('跨 kind')), false, '库里还没有别的 kind，不该报跨 kind');
+
+  // 同一句话换 world 再写一次。**不合并** —— kind 是语义角色，并了就是静默改行为。
+  const b = await store.write({ kind: 'world', text, source: 't' });
+  assert.equal(b.status, 'created', '跨 kind 不自动合并：并进 world 会把 fact 的角色改掉');
+  assert.equal(store.active().length, 2, '两条都在，重复是可见的');
+  assert.ok(b.notes.some((n) => n.includes('跨 kind 近重复')), `notes 里要有提示，实际：${JSON.stringify(b.notes)}`);
+  assert.ok(b.notes.some((n) => n.includes(a.id)), '提示里必须给出那条的 id，否则没法 supersedes');
+
+  // 事件留痕：面板与评估线都靠它看见，不然"库里有几件事写了两遍"谁都答不上来
+  const events = store.state.events.filter((event) => event.kind === 'write.cross-kind-near');
+  assert.equal(events.length, 1);
+  assert.equal(events[0].payload.id, a.id);
+  assert.equal(events[0].payload.newKind, 'world');
+  assert.equal(events[0].payload.crossKind, 'fact');
+
+  // previewWrite 也要报（评估线只读调用它）
+  const preview = store.previewWrite({ kind: 'constraint', text });
+  assert.equal(preview.action, 'create');
+  assert.ok(preview.crossKindNear !== null, 'previewWrite 要带 crossKindNear');
+  assert.equal(preview.crossKindNear.near, true);
+  assert.ok(['fact', 'world'].includes(preview.crossKindNear.kind));
+
+  await rm(dir, { recursive: true, force: true });
+});
+
+test('跨 kind 那个提示不能盖住真查重：同 kind 重复仍然只累加命中', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'loom-crosskind2-'));
+  const store = new MemoryStore({ storePath: join(dir, 'store.json') });
+  await store.open();
+
+  const a = await store.write({ kind: 'world', text: '面板是宿主 main 槽里的一整页，不做右侧抽屉', source: 't' });
+  const b = await store.write({ kind: 'world', text: '面板是宿主 main 槽里的一整页，不做右侧抽屉。', source: 't' });
+  assert.equal(a.status, 'created');
+  assert.equal(b.status, 'deduped', '同 kind 只差句号，仍要合并');
+  assert.equal(b.notes.some((n) => n.includes('跨 kind')), false, '这是同 kind 命中，不该报跨 kind');
+
+  await rm(dir, { recursive: true, force: true });
+});
+
+test('取舍不参与跨 kind 比对：选十次就是十次，不查重也不当别人的近重复', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'loom-crosskind3-'));
+  const store = new MemoryStore({ storePath: join(dir, 'store.json') });
+  await store.open();
+
+  const choice = { kind: 'choice', text: '面板形态：一整页还是右侧抽屉', choiceA: '一整页', choiceB: '右侧抽屉', choicePicked: 'a', source: 't' };
+  const first = await store.write(choice);
+  const second = await store.write(choice);
+  assert.equal(first.status, 'created');
+  assert.equal(second.status, 'created', '取舍永不查重：去重会把频次吃掉，而频次是性格唯一的度量');
+  assert.equal(second.notes.some((n) => n.includes('跨 kind')), false);
+
+  const near = await store.write({ kind: 'fact', text: '面板形态：一整页还是右侧抽屉', source: 't' });
+  assert.equal(near.status, 'created');
+  assert.equal(near.notes.some((n) => n.includes('跨 kind')), false, '不该拿一条取舍当 fact 的近重复');
+
+  await rm(dir, { recursive: true, force: true });
+});
+
 test('容量：活跃上限、归档上限、world 上限都会被强制执行', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'loom-cap-'));
   // 关掉主动压缩，单独验证硬上限这条路径
