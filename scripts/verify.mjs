@@ -13,6 +13,12 @@
  *   默认会去 `$DSH_HOME/profiles/node_modules` 和 `%LOCALAPPDATA%\Programs\*\resources\dsh\node_modules`
  *   里找；装在别处就显式指：
  *   DSH_NODE_MODULES=<DSH 安装目录>/resources/dsh/node_modules
+ *
+ *   本机（2026-12-01）：运行时整个打在 `D:\dsh\resources\app.asar` 里，文件系统上**没有**这个
+ *   node_modules 目录，所以上面几条默认都找不到。先解一份闭包出来：
+ *     node scripts/fetch-runtime-deps.mjs D:\dsh\resources\app.asar
+ *     set DSH_NODE_MODULES=%USERPROFILE%\.dsh\runtime-nm\dsh\node_modules
+ *   然后 `node scripts/verify.mjs`。解出来的东西在 ~/.dsh 下，不进仓库。
  */
 
 import { existsSync, readdirSync, readFileSync } from 'node:fs';

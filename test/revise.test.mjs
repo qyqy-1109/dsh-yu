@@ -23,8 +23,14 @@ import { reviseSignal } from '../lib/growth.js';
 
 const SCAR_A =
   '改 dsh-memory-loom 源码只用 read/write/edit 工具，不要在 PowerShell 里用 Get-Content 管道回写文件——本机默认按 GBK 解码，会把中文和换行打坏。';
+/**
+ * 夹具本身也得在契约块的尺寸内（约束单条 ≤120 字）。
+ * 原来这条 133 字，加了尺寸闸之后它撞的是"太长"，不是"同根因"——
+ * 那样这条测试就不再测它自己声明的那件事了。
+ * 改短之后与 SCAR_A 的相似度反而更高（0.28 → 0.49），同根因照旧命中。
+ */
 const SCAR_B =
-  '永远不要用 PowerShell 的 Get-Content/Set-Content 管道改插件源文件：2026-11-07 用它改 package.json 时引入 UTF-8 BOM，JSON.parse 直接报错。只能用 read/write/edit 工具。';
+  '永远不要用 PowerShell 的 Get-Content/Set-Content 管道回写文件：会引入 UTF-8 BOM 或按 GBK 解码，JSON.parse 直接报错，中文和换行打坏。';
 const UNRELATED = '写入测试必须把 storePath 指到临时目录；用 apply(ctx, {}) 默认路径会写进真实记忆库。';
 
 /** 临时目录里开一个真库（不碰用户记忆库）。 */

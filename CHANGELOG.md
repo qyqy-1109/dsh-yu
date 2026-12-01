@@ -1,3 +1,72 @@
+## [0.71.0] - 2026-12-01
+
+### 加：契约块的尺寸闸（约束 / 槽位）
+
+注入是**常量开销**：每轮无条件付的那 5 块，2026-12-01 实测合计 **3026 字 / 18 条**——
+约束 1001（7 条）、【我是谁】317、【还没说完】50、槽位 **1177**（9 条）、共同经历 481。
+最贵的不是约束，是槽位：9 条里 3 条（241/167/130 字）是流程状态收口报告，占槽位一半；
+约束里也有一条 400 字满额的是"一次诊断"，不是"禁令"。这两类东西的共同点是**写完就过期**，
+却每轮按正文复述一遍。
+
+依据 Anthropic《The components of agent memory》（2026-11-06）：注入层要小，且当索引不当正文
+（Claude Code 只读 `MEMORY.md` 前 200 行 / 25KB，其余靠它自己去查）。
+
+- `#contractGate()`：单条 + 整块两道闸，判据**只此一处**（`write()` 与 `previewWrite()` 共用，
+  否则评估线量的是另一个系统）。新配置：`maxConstraintLength: 120`、`maxSlotValueLength: 60`、
+  `constraintBlockBudget: 600`、`slotBlockBudget: 400`。
+- **超限拒写，不截断。** 截断是静默丢：一条被砍掉后半句的禁令，读起来仍然像一条完整的禁令。
+  先例是 `maxSelfCoreLength`（硬拒）。拒写返回 `status: 'rejected'` 并落 `write.rejected` 事件，
+  提示里写明"该写到哪里"（做法进约束，诊断进 fact/world）。
+- **存量超标的库走棘轮**：门槛不是"立刻降到预算内"，而是"这一次不许把合计推高"——
+  存量是历史，追罚只会让人丢掉此刻真正该记的那条；但让它继续长大更糟。
+- `previewWrite()` 同一口径返回 `action: 'reject'`。
+- 工具描述写上尺寸，而不是只在拒写时才说 —— 不然每次都得先撞一次墙。
+- 被拒那条**不算"写过"**：写入提醒的轮次计数不因一次拒写清零。
+- `qoder-memory/engine/store.js` 与 `lib/store.js` 逐字同步（SHA256 比对一致）。
+
+### 测试
+370 测试全绿（新增 8 项：超限拒写且库不变、边界 60 字、整块预算的棘轮、约束单条与整块、
+`previewWrite` 与 `write` 同答案、批量里一条被拒不影响其它、非契约块不受影响）。
+`test/revise.test.mjs` 的 `SCAR_B` 夹具从 133 字改成 98 字——加了尺寸闸之后它撞的是"太长"，
+这条测试就不再测它自己声明的那件事（同根因体检）；改短后与 `SCAR_A` 的相似度反而从 0.28 升到 0.49。
+
+`verify` 本次没跑：本机运行时打在 `app.asar` 里，`scripts/verify.mjs` 找不到
+`@deepseek-ai/dsh-tools` 的 node_modules（`D:\dsh` 与 `~/.dsh` 全盘搜过）。不是这次改动引入的。
+
+## [0.70.1] - 2026-11-30
+
+### 修：跨 kind 的近重复，原来既拦不住、也看不见
+同一件事以 `fact` 和 `world` 各写一份，`write()` 两回都报"新建成功"，谁都不知道
+库里已经有一条。查重扫描只比同 kind（`row.kind !== normalized.kind` 直接 continue），
+于是这类重复长期在库里并存——单看哪条都对，合起来是两份真相。
+
+**没有改成自动合并，这是刻意的。** `kind` 是语义角色不是标签：同一句话既可能是 `world`
+（被检索到才付钱），也可能是 `constraint`（每轮无条件注入）。把 constraint 并进 world，
+省下的是一条重复，丢掉的是"必须遵守"这个身份——那是静默的行为改变，比留一条重复贵得多。
+`README` 的底线也是同一句：语义由人确认，链上只出提案。
+
+所以改的是**可见性**：
+
+- `#nearestNearby()` 一次扫描同时给出同 kind 与跨 kind 两个"最像"，`#nearestDuplicate()` 变成它的薄包装，
+  判据仍然只有一处（`write` 与 `previewWrite` 共用）。
+- 写入时若跨 kind 的相似度 ≥ `dedupeThreshold`：`notes` 里明确说"哪条、多像、id 是什么"，
+  并落一条 `write.cross-kind-near` 事件。调用方拿到就能补 `supersedes`，或判明是两回事。
+- `previewWrite()` 新增 `crossKindNear: {id, kind, score, near} | null`，评估线可以据此算污染读数
+  ——此前这个数在代码里根本不可见。
+- `choice` 不参与：取舍本身不查重，也不拿它当别人的近重复（选十次就是十次）。
+
+`qoder-plugin/yu/engine/store.js` 与 `lib/store.js` 同步到逐字相同（移植版是拷贝，漂了就是两套口径）。
+
+### 测试
+362 测试 / verify 57 全绿（新增 5 项：跨 kind 会报但不合并、同 kind 真查重不被提示盖住、
+取舍不参与跨 kind 比对、以及两条盯 engine 拷贝漂移的守卫）。
+
+### 加：engine 拷贝的漂移守卫
+`qoder-plugin/yu/engine/` 是 `lib/` 的拷贝。本次改动就踩了一次"改了一侧、另一侧还是旧的"，
+所以把它变成机制而不是记性：`test/engine-copy.test.mjs` 断言 11 个纯逻辑文件两侧逐字相同，
+并把 `index.js` / `private.js`（宿主编排层，允许不同）显式列出；**engine 里新增文件不归类就红**，
+逼下一次加文件的人做一次选择。
+
 ## [0.70.0] - 2026-11-24
 
 ### 新增：注入现场的 id 级埋点（instrument ctx-ids-v1）
