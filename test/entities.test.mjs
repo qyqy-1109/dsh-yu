@@ -60,8 +60,8 @@ test('没有主体就不比较：两个不同项目的同号版本不算冲突',
 
 test('同一主体同一字段、值不同：更晚的那条算新说法，更早的标为可能过期', () => {
   const conflicts = findConflicts([
-    { id: 'old', text: '0.70.1 已 push', createdAt: A_OLD, subject: 'dsh-memory-loom', kind: 'world' },
-    { id: 'new', text: '0.74.0 已 push', createdAt: A_NEW, subject: 'dsh-memory-loom', kind: 'world' },
+    { id: 'old', text: 'dsh-memory-loom 当前版本 0.70.1', createdAt: A_OLD, subject: 'dsh-memory-loom', kind: 'world' },
+    { id: 'new', text: 'dsh-memory-loom 当前版本 0.74.0', createdAt: A_NEW, subject: 'dsh-memory-loom', kind: 'world' },
   ]);
   assert.equal(conflicts.length, 1);
   assert.equal(conflicts[0].subject, 'dsh-memory-loom');
@@ -69,6 +69,33 @@ test('同一主体同一字段、值不同：更晚的那条算新说法，更�
   assert.equal(conflicts[0].older.memoryId, 'old');
   assert.equal(conflicts[0].older.value, '0.70.1');
   assert.equal(conflicts[0].newer.memoryId, 'new');
+  assert.deepEqual(conflicts[0].stale.map((row) => row.memoryId), ['old']);
+});
+
+test('事件记录不算冲突：那天确实发布了那个版本，永远为真', () => {
+  const conflicts = findConflicts([
+    { id: 'e1', text: '0.48.0（5e37ed0）已 push：自我叙事层', createdAt: A_OLD, subject: 'dsh-memory-loom' },
+    { id: 'e2', text: '0.71.0（abc1234）已 push：契约块闸', createdAt: A_NEW, subject: 'dsh-memory-loom' },
+  ]);
+  assert.equal(conflicts.length, 0, '把历史当过期是另一个病');
+
+  // 提交号是身份不是值，两个不同的 hash 也不比
+  const byCommit = findConflicts([
+    { id: 'c1', text: '提交 aaaaaaa 已 push', createdAt: A_OLD, subject: 'x' },
+    { id: 'c2', text: '提交 bbbbbbb 已 push', createdAt: A_NEW, subject: 'x' },
+  ]);
+  assert.equal(byCommit.length, 0);
+});
+
+test('整条序列一起报：中间被盖过的那几条不能漏', () => {
+  const conflicts = findConflicts([
+    { id: 'v1', text: 'shuttle 当前版本 0.1.0', createdAt: A_OLD, subject: 'shuttle' },
+    { id: 'v2', text: 'shuttle 当前版本 0.2.0', createdAt: A_OLD + 1000, subject: 'shuttle' },
+    { id: 'v3', text: 'shuttle 当前版本 0.3.0', createdAt: A_NEW, subject: 'shuttle' },
+  ]);
+  assert.equal(conflicts.length, 1);
+  assert.equal(conflicts[0].newer.memoryId, 'v3');
+  assert.deepEqual(conflicts[0].stale.map((row) => row.memoryId).sort(), ['v1', 'v2']);
 });
 
 test('同一时刻的两条并列：不判先后（同一个批量写入不是"更新"）', () => {

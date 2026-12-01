@@ -48,8 +48,14 @@ console.log(`主体词表（${subjects.length} 个）：${subjects.slice(0, 24).
 console.log('');
 console.log(`冲突 ${conflicts.length} 组：`);
 for (const item of conflicts) {
-  console.log(`  ${item.subject} · ${item.field}`);
-  console.log(`    早 ${item.older.value}（${new Date(item.older.at).toLocaleString()}）${String(item.older.text).slice(0, 46)}`);
-  console.log(`    新 ${item.newer.value}（${new Date(item.newer.at).toLocaleString()}）${String(item.newer.text).slice(0, 46)}`);
-  console.log(`    → 更早那条可能过期；是否 supersedes 由人定`);
+  console.log(`  ${item.subject} · ${item.field}（${item.values.length} 个不同值）`);
+  console.log(`    现在 ${item.newer.value}（${new Date(item.newer.at).toLocaleString()}）${String(item.newer.text).slice(0, 46)}`);
+  for (const row of item.stale) {
+    console.log(`    被盖过 ${row.value}（${new Date(row.at).toLocaleDateString()}）${row.memoryId}`);
+  }
+  console.log('    → 是否 supersedes 由人定');
+}
+if (conflicts.length === 0) {
+  console.log('  没有"状态断言"型冲突。注意：事件记录（"某版本已 push"）永远为真，不算冲突 ——');
+  console.log('  库里大半是这类历史记录，真正会过期的是"当前/现在/最新"这类状态句。');
 }
