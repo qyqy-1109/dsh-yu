@@ -46,6 +46,7 @@ const ENGINE = findEngine();
 const MUST_MATCH = [
   'ablate.js',
   'aliases.js',
+  'entities.js',
   'graph.js',
   'growth.js',
   'health.js',
