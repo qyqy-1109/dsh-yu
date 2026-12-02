@@ -175,6 +175,24 @@ await check('host/client: 冲突检测不进注入也不进面板（已冻结）
   }
 });
 
+/**
+ * 列表排序只能有一个口径：服务端给什么顺序，前端就画什么顺序。
+ *
+ * 2026-12-02 的实际症状：摘要库每天都有新的，面板第一屏却永远是最旧的那几条 ——
+ * 因为 `snapshot()` 已按 createdAt 倒序，客户端又 `.reverse()` 了一次。用户以为"摘要停了"。
+ * 这类"两个口径各说一套"的错，肉眼极难发现，所以钉成断言。
+ */
+await check('client: 摘要列表不倒序（顺序只由服务端定）', () => {
+  /**
+   * 先剥注释再判：说明里会写到 `.reverse()` 这三个字本身，
+   * 不剥的话这条检查会把自己绊倒（第一次就是被自己的注释判红的）。
+   */
+  const code = source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
+  if (/summaries[\s\S]{0,40}\.reverse\(\)/.test(code)) {
+    throw new Error('摘要在客户端被 reverse 了：服务端 snapshot() 已按 createdAt 倒序，再翻一次就是最旧在前');
+  }
+});
+
 await check('client: 星图点选走 focusFromStar，且点击判定不依赖残留标记', () => {
   // 这两个都是踩过的坑：点星被上一次拖动的残留标记吞掉；点了星却因为筛选看不到那一行
   if (!source.includes('onSelect: focusFromStar')) throw new Error('星图点选没有接到 focusFromStar');
