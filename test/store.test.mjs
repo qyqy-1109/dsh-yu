@@ -219,6 +219,45 @@ test('损坏的库：不静默当空库，loadError 留给健康灯', async () =
   }
 });
 
+test('健康灯：归档压力只按"能删的那一半"算，不按归档总数', async () => {
+  /**
+   * `#trimArchive` 的闸只数 `summarizedBy == null` 的条目（摘要原文永不物理删除）。
+   * 拿归档总数去比 maxArchive，会在"可删的才一点点"时就把写层灯打成 degraded、
+   * 还宣称"接近上限将物理删除"——人被催着去恢复一批根本不会删的条目。
+   */
+  const { store, cleanup } = await makeStore({ maxArchive: 10 });
+  try {
+    const keep = [];
+    for (let i = 0; i < 8; i += 1) keep.push(await store.write({ kind: 'fact', text: `会被摘要盖住的第 ${i} 条：子丑寅卯${i}` }));
+    // 造 8 条"摘要原文"（永不删）+ 1 条可删
+    for (const item of keep) {
+      const row = store.byId(item.id);
+      row.status = 'archived';
+      row.archivedAt = Date.now();
+      row.archivedReason = 'summarized';
+      row.summarizedBy = 'summary-x';
+    }
+    const trimmable = await store.write({ kind: 'fact', text: '这条是可删的旧条目' });
+    const row = store.byId(trimmable.id);
+    row.status = 'archived';
+    row.archivedAt = Date.now();
+    row.archivedReason = 'unused';
+
+    const counts = store.counts();
+    assert.equal(counts.archived, 9);
+    assert.equal(counts.archivedProtected, 8);
+    assert.equal(counts.archivedTrimmable, 1);
+
+    const health = computeHealth(store, {});
+    // 可删 1 / 上限 10 = 10%，不该报警；按总数 9/10 = 90% 就会误报
+    assert.notEqual(health.statuses.write, STATUS.DEGRADED, '可删的远没到线，不该降级');
+    const write = health.layers.find((layer) => layer.key === 'write');
+    assert.equal(/接近上限/.test(write.detail), false);
+  } finally {
+    await cleanup();
+  }
+});
+
 test('健康灯：空库是 empty 而不是空白，注意摘要层如实报 empty', async () => {
   const { store, cleanup } = await makeStore();
   try {

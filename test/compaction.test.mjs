@@ -44,6 +44,30 @@ const TOPIC = [
   '写文件不要用 PowerShell 兜一圈，编码会坏，只用 read/write/edit',
 ];
 
+test('摘要文本里的"共 N 条"必须等于真正归档的条数', async () => {
+  /**
+   * `summary.js` 生成文本时只知道整簇（离群剔除之前），而存下来的是剔除后的成员。
+   * 两边各说一套时，同一张摘要卡上「共 12 条」和「覆盖 8 条」并排，人会以为丢了 4 条。
+   */
+  const { dir, store } = await openTempStore({ summaryMinMembers: 4 });
+  try {
+    for (const text of TOPIC) await store.write({ kind: 'fact', text });
+    assert.ok(store.state.summaries.length > 0);
+    for (const summary of store.state.summaries) {
+      const claimed = /共\s*(\d+)\s*条/.exec(String(summary.text));
+      assert.ok(claimed !== null, '摘要文本里应当带条数');
+      assert.equal(
+        Number(claimed[1]),
+        summary.memberCount,
+        `文本写「共 ${claimed[1]} 条」但 memberCount 是 ${summary.memberCount}`,
+      );
+      assert.equal(summary.memberIds.length, summary.memberCount, 'memberIds 与 memberCount 也要一致');
+    }
+  } finally {
+    await close(dir);
+  }
+});
+
 test('小库也能压：不再等库存到 1200', async () => {
   const { dir, store } = await openTempStore({ summaryMinMembers: 4 });
   try {
