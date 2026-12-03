@@ -163,9 +163,11 @@ node scripts/calibrate-compare.mjs --schema labels/schema-pairs.jsonl \
 | 键 | 默认 | 说明 |
 |---|---|---|
 | `dedupeThreshold` | 0.72 | 同 kind 查重阈值（0.5–0.99） |
-| `capacity` | 2000 | 活跃条目上限，超了按重要度淘汰 |
-| `maxWorld` | 240 | world 独立上限（豁免淘汰但不能无限长） |
-| `injectBudget` | 600 | 常量块每轮硬上限（字） |
+| `maxActiveMemories` | 2000 | 活跃条目上限，超了按重要度与因果引用权重淘汰 |
+| `maxWorld` | 600 | world 独立上限（共享知识池，豁免常规容量淘汰） |
+| `constraintBlockBudget` / `selfContractBudget` / `slotBlockBudget` | 600 / 600 / 400 | 常驻契约块每轮硬预算（字），超了拒写不截断 |
+| `constraintLimit` / `slotLimit` | 12 / 12 | 常驻块条数硬顶：超了拒写，覆盖同实体·属性或用 `supersedes` 才放行 |
+| `offStageReflection` / `offStageMinTurns` / `offStageCooldownMs` | 开 / 6 / 24h | 一段满 6 轮的深聊切去新会话时，后台跑一次回味：只许沉默，或写一句进私人目录（绝不进记忆库） |
 | `summaryProvider` / `summaryMinMembers` | 自动发现 / 6 | 模型归纳（可选，没有 llm 服务就回落抽取式） |
 
 ## 数据
@@ -176,8 +178,8 @@ node scripts/calibrate-compare.mjs --schema labels/schema-pairs.jsonl \
 ## 验证
 
 ```bash
-node --test "test/*.test.mjs"   # 402 项
-node scripts/verify.mjs         # 59 项结构与口径检查
+node --test "test/*.test.mjs"   # 414 项
+node scripts/verify.mjs         # 62 项结构与口径检查
 ```
 
 `verify` 查的是"口径不许漂移"那类事：注入块的拼法与曲线算法是否同一份、取舍是否真的不查重、

@@ -399,6 +399,32 @@ await check('host: 取舍账本 kind=choice 三键齐且不注入', () => {
   if (!source.includes("'choice'")) throw new Error('面板的 kind 表里没有 choice');
 });
 
+await check('host: 自动取舍捕获不许静默覆盖旧记忆（语义由人确认，链上只出提案）', () => {
+  const hostSource = readFileSync(join(process.cwd(), 'lib', 'index.js'), 'utf8');
+  const code = hostSource.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
+  if (/source:\s*'decision'[^}]*supersedes/.test(code)) {
+    throw new Error('classifyDecision 自动写入传了 supersedes：违反「语义由人确认，链上只出提案」底线');
+  }
+});
+
+await check('host/growth: 常驻契约块由 buildContractBlocks 唯一构造（防止注入与曲线再次漂移）', () => {
+  const storeSource = readFileSync(join(process.cwd(), 'lib', 'store.js'), 'utf8');
+  const growthSource = readFileSync(join(process.cwd(), 'lib', 'growth.js'), 'utf8');
+  if (!storeSource.includes('export function buildContractBlocks')) throw new Error('store.js 缺少 buildContractBlocks');
+  if (!growthSource.includes('buildContractBlocks(')) throw new Error('growth.js 未复用 buildContractBlocks');
+});
+
+await check('private: 默认目录尊重 storePath 与 DSH_HOME 隔离（测试与多实例不串写用户家目录）', () => {
+  const privateSource = readFileSync(join(process.cwd(), 'lib', 'private.js'), 'utf8');
+  const hostSource = readFileSync(join(process.cwd(), 'lib', 'index.js'), 'utf8');
+  if (!privateSource.includes('options.storePath') || !privateSource.includes('process.env.DSH_HOME')) {
+    throw new Error('defaultPrivateDir 未尊重 storePath / DSH_HOME');
+  }
+  if (!hostSource.includes('defaultPrivateDir({ storePath: cfg.storePath })')) {
+    throw new Error('index.js 未把 storePath 隔离传给私人目录');
+  }
+});
+
 await check('client: 迁移读数在面板里，且写明它的边界', () => {
   if (!source.includes('transfer.tracked')) throw new Error('面板没显示迁移读数');
   if (!source.includes('不说明它在那件事上改变了判断')) {
