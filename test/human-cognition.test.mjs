@@ -184,6 +184,30 @@ test('预算已超时：同长度的改写必须放行，增长才拒（否则�
   }
 });
 
+test('点名 supersedes 时，近重复也必须走改写而不是查重', async () => {
+  const { store, cleanup } = await makeTempStore();
+  try {
+    const first = await store.write({
+      kind: 'constraint',
+      text: '面试题只交架构图、关键片段与测试思路，不交可运行实现；不接对方账号与真实数据',
+    });
+    const second = await store.write({
+      kind: 'constraint',
+      text: '面试题只交架构图、关键片段与测试思路，不交可运行实现；不接对方账号与真实数据，不连他们环境',
+      supersedes: [first.id],
+    });
+    assert.equal(second.status, 'created', '点名取代时不许被查重吞成 deduped');
+    assert.notEqual(store.byId(first.id).relaxedAt, null, '旧约束应被解除');
+    assert.equal(
+      store.active().filter((row) => row.kind === 'constraint' && row.relaxedAt == null).length,
+      1,
+      '库里只剩一条生效约束',
+    );
+  } finally {
+    await cleanup();
+  }
+});
+
 test('双通道称谓对齐查重：显式原话与第三人称转述自动去重，否定反例绝不误并', async () => {
   const { store, cleanup } = await makeTempStore();
   try {
