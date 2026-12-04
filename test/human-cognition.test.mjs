@@ -4,7 +4,7 @@ import { mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promise
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { MemoryStore, buildContractBlocks } from '../lib/store.js';
+import { MemoryStore, buildContractBlocks, renderSelfForContract } from '../lib/store.js';
 import { analyzeGrowth, contractCost, growthCurve } from '../lib/growth.js';
 import { computeHealth } from '../lib/health.js';
 import { apply, appendDiagLine, renderInjection, runOffStageReflection } from '../lib/index.js';
@@ -769,5 +769,186 @@ test('写盘减负与日志封顶：高频召回埋点独立配额、单行序�
     assert.match(diagContent, /^29:/m, '最新写入的一行必须保留在截留后的日志末尾');
   } finally {
     await cleanup();
+  }
+});
+
+test('人格生长发动机：近义与双向张力聚轴、自省踩坑升格、内省镜子、三档谦逊与带自我的散场回味', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'loom-persona-engine-'));
+  const file = join(dir, 'store.json');
+  let capturedReflectReq = null;
+  const mockLlm = {
+    async listProviders() {
+      return [{ id: 'mock' }];
+    },
+    async listModels() {
+      return [{ id: 'mock-m' }];
+    },
+    async *stream(req) {
+      capturedReflectReq = req;
+      yield { type: 'text-delta', text: '今天意识到自己还是偏爱砍掉分支。' };
+    },
+  };
+  const host = makeHostCtx(mockLlm);
+  try {
+    apply(host.ctx, { storePath: file, offStageCooldownMs: 0 });
+    const memWrite = host.tools.find((t) => t.name === 'memory_write');
+    const memSelf = host.tools.find((t) => t.name === 'memory_self');
+    const preStep = host.listeners.find((l) => l.event === 'agent/pre-step').handler;
+
+    // ① 近义显式轴自动对齐 + 无轴双向张力聚拢 + 独立人生选择不硬凑
+    await memWrite.execute({
+      kind: 'choice',
+      text: '删旧分支不留兼容开关',
+      choiceA: '加布尔开关兼容两套',
+      choiceB: '删掉旧分支只留一套',
+      choicePicked: 'b',
+      choiceAxis: '架构简洁／向下兼容',
+    });
+    await memWrite.execute({
+      kind: 'choice',
+      text: '维持单一配置入口',
+      choiceA: '多留一个兼容开关',
+      choiceB: '维持单一配置入口',
+      choicePicked: 'b',
+      choiceAxis: '兼容性／简洁性',
+    });
+    const thirdAxisRes = await memWrite.execute({
+      kind: 'choice',
+      text: '一次性迁移不并存双格式',
+      choiceA: '长期双格式兼容',
+      choiceB: '一次性迁移只留新格式',
+      choicePicked: 'b',
+      choiceAxis: '系统极简／兼容妥协',
+    });
+    assert.ok(
+      thirdAxisRes.notes.some((n) => n.includes('内化张力')),
+      '跨过 3 次同向门槛时 memory_write 应当场返回内化张力提示',
+    );
+
+    // 三条无轴双向对立取舍（守界克制 vs 越界代劳）+ 一条无关城市选择
+    for (const item of [
+      { a: '不动他的目录，等批准再改', b: '直接用脚本一并改掉', picked: 'a', text: '不越界代改目录' },
+      { a: '搭临时沙箱碰不到真库', b: '直接用线上库跑再恢复回去', picked: 'a', text: '沙箱隔离不碰真库' },
+      { a: '只出建议包把决定权交回对方', b: '全自动立即改配置', picked: 'a', text: '人在环上不越权' },
+      { a: '跨省去温州看具体业务岗', b: '留在深圳找平台岗', picked: 'a', text: '城市与岗位去留选择' },
+    ]) {
+      await memWrite.execute({
+        kind: 'choice',
+        text: item.text,
+        choiceA: item.a,
+        choiceB: item.b,
+        choicePicked: item.picked,
+      });
+    }
+
+    // ② 自体踩坑（kind=self）：10 天龄期不进死重（21 天宽限），且再犯标记浮现为 self-to-principle
+    const s1 = await memWrite.execute({
+      kind: 'self',
+      text: '我又用 Set-Content 写文件加了 BOM（同类第五次），必须改走无 BOM 写入',
+    });
+    const s2 = await memWrite.execute({
+      kind: 'self',
+      text: '又撞了一次同一个形状：客户端与服务端两边各算一遍排序导致倒序打架',
+    });
+
+    const store = new MemoryStore({ storePath: file });
+    await store.open();
+    store.byId(s1.id).createdAt = Date.now() - 10 * DAY;
+    assert.equal(
+      store.unusedCandidates().some((r) => r.id === s1.id),
+      false,
+      'kind=self 享 21 天宽限，满 10 天时不应像琐碎 fact 一样过早扫进死重候选',
+    );
+    await writeFile(file, await store.exportJson(), 'utf8');
+
+    const choiceGroups = store.choiceSummary();
+    const inferredBound = choiceGroups.find((g) => g.axis === '守界克制／越界代劳');
+    assert.ok(inferredBound !== undefined && inferredBound.aCount === 3 && inferredBound.inferred === true, '无轴对立取舍应归拢出 3:0 守界倾向');
+    assert.ok(
+      choiceGroups.some((g) => g.total === 1 && g.axis === null && String(g.a + g.b).includes('温州')),
+      '非对立词表的具体城市抉择必须保持独立，不许硬凑假分类',
+    );
+
+    // ③ 原理呼应提示、证据动摇定位与三档认知谦逊
+    const baseWorld = await memWrite.execute({ kind: 'world', text: '状态同步指标必须先核实物理条件是否成立' });
+    await memSelf.execute({
+      action: 'add',
+      text: '定同步指标先问物理条件成不成立',
+      reason: '立下实证规矩',
+      evidence: [baseWorld.id],
+    });
+    await store.sync();
+    const pid = store.livePrinciples()[0].id;
+
+    const echoSelf = await memWrite.execute({
+      kind: 'self',
+      text: '这次定同步指标前先核了物理条件成不成立，果然拦住一个假读数',
+    });
+    assert.ok(
+      echoSelf.notes.some((n) => n.includes('原理呼应') && n.includes(pid)),
+      '新写入经历显著触及在岗原理时，应点名提示可记 proven/broken',
+    );
+
+    // 推翻立论证据 → memory_self(read) 必须明确标出 staleCount 与内化提案
+    await memWrite.execute({
+      kind: 'world',
+      text: '旧版同步指标前提已作废，改用流式回执',
+      supersedes: [baseWorld.id],
+    });
+    const readRes = await memSelf.execute({ action: 'read' });
+    const renderedRead = memSelf.output.render({ action: 'read' }, readRes)[0].text;
+    assert.equal(readRes.principles[0].staleCount, 1, 'memory_self(read) 必须暴露 staleCount');
+    assert.match(renderedRead, /立论证据已变动/, '渲染文本必须直接点明哪条原理立论动摇');
+    assert.ok(readRes.notes.some((n) => n.includes('内化提案') && n.includes(s2.id)), 'memory_self(read) 应展示自省与取舍内化提案及证据 id');
+
+    // 三档认知谦逊演化：1破0验(谦逊) → 1破3验(毕业摘牌) → 4破3验(反例超正例预警)
+    await memSelf.execute({ action: 'evidence', id: pid, result: 'broken', note: '流式场景失灵' });
+    await store.sync();
+    assert.match(renderSelfForContract(store.state), /曾看走眼 1 次/, '初遇反例进入谦逊档');
+    for (let i = 0; i < 3; i += 1) {
+      await memSelf.execute({ action: 'evidence', id: pid, result: 'proven', note: `第 ${i + 1} 次摸清边界后应验` });
+    }
+    await store.sync();
+    assert.equal(renderSelfForContract(store.state), '定同步指标先问物理条件成不成立', '连续 3 倍应验后应卸下终身前科尾注');
+    for (let i = 0; i < 3; i += 1) {
+      await memSelf.execute({ action: 'evidence', id: pid, result: 'broken', note: `再次击穿 #${i + 1}` });
+    }
+    await store.sync();
+    assert.match(renderSelfForContract(store.state), /反例已超正例 4:3，待收窄重写或退役/, '反例反超正例时升级为重写/退役提示');
+
+    // ④ pre-step 张力轻推（每会话仅首轮/新张力一次，不刷屏）+ 散场独处回味带入自我认知与模型自身发言
+    const history = [];
+    let firstTurnInjected = '';
+    let secondTurnInjected = '';
+    for (let turn = 1; turn <= 6; turn += 1) {
+      history.push({ role: 'user', content: [{ type: 'text', text: `第 ${turn} 轮讨论架构收敛策略` }] });
+      const res = await preStep({ step: 1, agent: { session: { id: 'deep-a' } } }, async () => ({
+        kind: 'continue',
+        messages: [...history],
+      }));
+      const injected = res.messages.at(-1)?.content?.[0]?.text ?? '';
+      if (turn === 1) firstTurnInjected = injected;
+      if (turn === 2) secondTurnInjected = injected;
+      history.push({ role: 'assistant', content: [{ type: 'text', text: `第 ${turn} 轮我的判断：先砍冗余分支` }] });
+    }
+    assert.match(firstTurnInjected, /【人格内省提醒】/, '会话首轮存在未消化内化张力时应轻推一次');
+    assert.equal(secondTurnInjected.includes('【人格内省提醒】'), false, '同一会话无新写入时绝不每轮重复刷屏');
+
+    // 切换到新会话触发散场独处回味
+    await preStep({ step: 1, agent: { session: { id: 'deep-b' } } }, async () => ({
+      kind: 'continue',
+      messages: [{ role: 'user', content: [{ type: 'text', text: '新话题开始' }] }],
+    }));
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    assert.ok(capturedReflectReq !== null, '切新会话时应触发散场回味');
+    assert.match(String(capturedReflectReq.system), /定同步指标先问物理条件成不成立/, '散场回味必须带入当前【我是谁】自我认知');
+    assert.match(
+      JSON.stringify(capturedReflectReq.messages),
+      /我当时答：第 1 轮我的判断：先砍冗余分支/,
+      '散场回味必须带入模型自己在对话中的回答，而非只看对方提问',
+    );
+  } finally {
+    await host.dispose();
+    await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 60 });
   }
 });

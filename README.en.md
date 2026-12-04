@@ -161,9 +161,9 @@ with deterministic, zero-model-in-the-ruler scoring. Full report in [EVAL-CONCLU
 ## Verify
 
 ```sh
-node --test "test/*.test.mjs"          # 418 tests
-node scripts/verify.mjs                # 64 checks against a locally installed DSH runtime
-node scripts/verify.mjs --structural-only # 48 host-free structural & caliber checks (used in CI)
+node --test "test/*.test.mjs"          # 419 tests
+node scripts/verify.mjs                # 65 checks against a locally installed DSH runtime
+node scripts/verify.mjs --structural-only # 49 host-free structural & caliber checks (used in CI)
 ```
 
 `verify.mjs` validates JSON-Schema support against `@deepseek-ai/dsh-tools` (auto-discovered from `~/.dsh/profiles/node_modules`,

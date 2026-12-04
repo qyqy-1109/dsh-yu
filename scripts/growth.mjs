@@ -70,7 +70,7 @@ function render(report, storePath) {
   lines.push(`一句话：${report.headline}`);
   lines.push('');
 
-  const { contract, groups, growth, used, revise, narrative, transfer, notes } = report;
+  const { contract, groups, growth, used, revise, narrative, transfer, internalize, notes } = report;
   lines.push(`契约块（每轮固定注入）：${contract.chars} 字 / ${contract.total} 条`);
   for (const block of contract.blocks) {
     lines.push(`  ${block.title} ${block.count} 条  ${block.chars} 字`);
@@ -101,6 +101,13 @@ function render(report, storePath) {
     }
   });
   if (groups.length === 0) lines.push('  （没有聚到同根因的条目）');
+  lines.push('');
+
+  lines.push(`人格内化候选：${internalize?.count ?? 0} 项`);
+  for (const cand of internalize?.candidates ?? []) {
+    lines.push(`  · [${cand.type}｜${cand.ratio}] ${cand.hint}`);
+  }
+  if ((internalize?.count ?? 0) === 0) lines.push('  （暂无跨过门槛的取舍/自省内化提案）');
   lines.push('');
 
   lines.push(`成长曲线（每桶 ${growth.bucketDays ?? 0} 天）`);

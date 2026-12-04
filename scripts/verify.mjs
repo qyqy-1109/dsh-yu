@@ -190,6 +190,19 @@ await check('client: WebGL 星仪具备历史回放连线裁剪、聚焦筛线�
   }
 });
 
+await check('host/growth: 人格生长闭环（双向聚轴、自省内化、内省镜子与带自我的散场回味）在位且不代写人格', () => {
+  const storeSource = readFileSync(join(process.cwd(), 'lib', 'store.js'), 'utf8');
+  const growthSource = readFileSync(join(process.cwd(), 'lib', 'growth.js'), 'utf8');
+  const hostSource = readFileSync(join(process.cwd(), 'lib', 'index.js'), 'utf8');
+  if (!storeSource.includes('export function groupChoiceRows')) throw new Error('store.js 缺少统一取舍聚合器 groupChoiceRows');
+  if (!growthSource.includes('groupChoiceRows(')) throw new Error('growth.js 未复用 groupChoiceRows，面板与内化口径会再次分叉');
+  if (!growthSource.includes("'self-to-principle'")) throw new Error('growth.js 缺少 kind=self 自体踩坑升格通道');
+  if (!hostSource.includes('staleCount') || !hostSource.includes('internalizationSignal(')) {
+    throw new Error('memory_self(read) 未向模型暴露证据动摇与内化提案，当事人仍在盲飞');
+  }
+  if (!hostSource.includes('personaText: snapshotPersona')) throw new Error('散场独处回味未传入当前自我认知');
+});
+
 /**
  * 冻结的机制要用断言盯住，不能只写一句注释 ——
  * 否则下一次"顺手把它接进面板"就没人拦，而它现在在真库上产出 0 组冲突（见 lib/entities.js 文件头）。

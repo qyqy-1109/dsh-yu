@@ -72,7 +72,8 @@ const report = {
     status: instrumented.length === 0 ? 'null: 无 id 级注入事件（埋点区间还没产生数据）' : 'ok',
     instrumentedInjections: instrumented.length,
     preInstrumentRecalls: legacyRecalls.length,
-    note: 'used_a 需要「哪几条被注入 + 后续 3 轮输出」，缺 id 即为 null，不许当 0',
+    windowCap: 200,
+    note: 'used_a 需要「哪几条被注入 + 后续 3 轮输出」，缺 id 即为 null，不许当 0；recall.entries 受 recallEventsKeep(200) 限制，代表最近约 100 轮滑动窗口而非全历史累计',
   },
   b1: {
     value: summaryMembers,
@@ -93,7 +94,7 @@ if (args.json) {
   console.log(JSON.stringify(report, null, 2));
 } else {
   console.log(`used 报表 · ${args.store}`);
-  console.log(`埋点版本 ${INSTRUMENT} · id 级注入事件 ${report.a.instrumentedInjections} 条 · pre-instrument 召回 ${report.a.preInstrumentRecalls} 条`);
+  console.log(`埋点版本 ${INSTRUMENT} · id 级注入事件 ${report.a.instrumentedInjections} 条（滑动窗口，上限约 100 轮） · pre-instrument 召回 ${report.a.preInstrumentRecalls} 条`);
   console.log(`used_a        ${report.a.value === null ? 'null（未测：缺 id 级注入数据）' : report.a.value}`);
   console.log(`used_b1       ${report.b1.value} 个成员 [upper bound, not evidence]`);
   console.log(`used_b2       ${report.b2.value === null ? 'null（未测：sources 未接线）' : report.b2.value}`);
