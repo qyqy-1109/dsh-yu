@@ -65,6 +65,23 @@ const MUST_MATCH = [
  */
 const ALLOWED_TO_DIFFER = ['index.js', 'private.js'];
 
+/**
+ * 只属于主仓、刻意不拷进 Qoder `engine/` 的文件（且理由必须写清）：
+ * - `client.js`：DSH 桌面端专属面板 bundle（走 `window.__ModuleLoader__` 契约）；
+ * - `replay*.js`：离线历史会话抽取与校准评估线，运行时完全不用；
+ * - `verify.js`：DSH 会话日志落库取证比对工具，绑定 DSH 日志结构。
+ */
+const HOST_OR_EVAL_ONLY = [
+  'client.js',
+  'replay-assertion.js',
+  'replay-compare.js',
+  'replay-extract.js',
+  'replay-proposition.js',
+  'replay-recall.js',
+  'replay.js',
+  'verify.js',
+];
+
 test('engine 拷贝：纯逻辑文件与 lib 逐字一致（漂了就是两套口径）', (t) => {
   if (ENGINE === null) {
     t.skip(`本机没有 engine 拷贝（找过：${engineDirs().join(' / ')}）`);
@@ -89,18 +106,28 @@ test('engine 拷贝：纯逻辑文件与 lib 逐字一致（漂了就是两套�
   assert.deepEqual(drifted, [], `移植拷贝与 lib 漂移了，改完一侧必须同步另一侧：\n${drifted.join('\n')}`);
 });
 
-test('engine 拷贝：新增文件必须显式归类（不许默默分叉）', (t) => {
+test('engine 拷贝：lib 与 engine 双向新增文件都必须显式归类（不许默默分叉）', (t) => {
+  const knownInLib = new Set([...MUST_MATCH, ...ALLOWED_TO_DIFFER, ...HOST_OR_EVAL_ONLY]);
+  const unknownInLib = readdirSync(LIB)
+    .filter((name) => name.endsWith('.js'))
+    .filter((name) => !knownInLib.has(name));
+  assert.deepEqual(
+    unknownInLib,
+    [],
+    `lib 里新增了未归类的模块：${unknownInLib.join(', ')} —— 请显式归入 MUST_MATCH（须同步）、ALLOWED_TO_DIFFER 或 HOST_OR_EVAL_ONLY`,
+  );
+
   if (ENGINE === null) {
-    t.skip(`本机没有 engine 拷贝（找过：${engineDirs().join(' / ')}）`);
+    t.skip(`本机没有 engine 拷贝，仅完成 lib 侧归类校验（找过：${engineDirs().join(' / ')}）`);
     return;
   }
-  const known = new Set([...MUST_MATCH, ...ALLOWED_TO_DIFFER]);
-  const unknown = readdirSync(ENGINE)
+  const knownInEngine = new Set([...MUST_MATCH, ...ALLOWED_TO_DIFFER]);
+  const unknownInEngine = readdirSync(ENGINE)
     .filter((name) => name.endsWith('.js'))
-    .filter((name) => !known.has(name));
+    .filter((name) => !knownInEngine.has(name));
   assert.deepEqual(
-    unknown,
+    unknownInEngine,
     [],
-    `engine 里出现了没归类的文件：${unknown.join(', ')} —— 要么加进 MUST_MATCH（必须同步），要么加进 ALLOWED_TO_DIFFER（写清为什么可以不同）`,
+    `engine 里出现了没归类的文件：${unknownInEngine.join(', ')} —— 要么加进 MUST_MATCH（必须同步），要么加进 ALLOWED_TO_DIFFER（写清为什么可以不同）`,
   );
 });

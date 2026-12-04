@@ -23,7 +23,7 @@ Cross-session memory for **DeepSeek Harness (DSH)** — governed writes, per-tur
 |---|---|
 | Write path | One governance chain: dedupe (with polarity/number guards) → supersede → persist → capacity eviction → archive trim |
 | Four layers | `memories` (short facts) · `summaries` (compressed clusters) · `slots` (overwritable state) · `events` (audit trail) |
-| Recall | Every turn's first step injects: constraints → slots → episodes → world top3 → facts top3 (with age/weak flags) → summaries |
+| Recall | Read gate first, then every turn's first step injects: constraints → who I am → open loops → slots → episodes → world top3 → facts top3 (with age/weak flags) → summaries |
 | Forgetting | Weight decay by half-life, soft archive (`reason: capacity/superseded/summarized/bulk-log`), every entry restorable |
 | Panel | Two pages in the host's `main` slot plus sidebar entries: the 3D memory map (six-layer health lamps, recall trail, audit log) and a **Persona** page (core / principles / growth log) |
 
@@ -35,6 +35,10 @@ Cross-session memory for **DeepSeek Harness (DSH)** — governed writes, per-tur
 - **No model call on the write path.** Summaries are extractive (cluster + pick complementary points); an optional
   background rewrite may use `ctx.llm` afterwards, with timeout and fallback. Writing never waits for a model.
 - **Single JSON store, atomically published** (temp file → fsync → rename), all writes serialized.
+- **Contract block budgets are write gates, never silent truncation.** Per-turn unconditional blocks are capped
+  (`constraintBlockBudget: 600`, `selfContractBudget: 600`, `slotBlockBudget: 400`, `loopBlockBudget: 120`;
+  `maxWorld: 600` for the retrieved world pool). Over-budget stores follow a ratchet (only smaller replacements pass),
+  and both runtime injection and growth curves share a single `buildContractBlocks` source of truth.
 - **Persona is diff-only.** `state.self` = core (your worldview, ≤120 chars, written **only by the human** in
   the panel) + principles (≤40 chars each, max 9, each carrying a `proven`/`broken` evidence ledger) + an op log
   that stores operations rather than text snapshots. Every change needs a `reason`; budgets are write gates that
@@ -71,9 +75,11 @@ and **Persona** (who I am).
 
 ## Tools exposed to the model
 
-`memory_write` (single or up to 20 entries, each with `supersedes`) · `memory_search` (semantic-ish + `since`/`until`
-timeline) · `memory_forget` (soft archive / hard delete) · `memory_restore` (single entry or undo a whole summary) ·
-`memory_stats` · `memory_self` (persona: `read` / `add` / `merge` / `retire` / `evidence` / `restore`; the core is read-only).
+`memory_write` (single or up to 20 entries, each with `supersedes` and causal `sources`) · `memory_search`
+(semantic-ish + `since`/`until` timeline) · `memory_forget` (soft archive / hard delete) · `memory_restore`
+(single entry or undo a whole summary) · `memory_stats` · `memory_self` (persona: `read` / `add` / `merge` /
+`retire` / `evidence` / `restore`; the core is read-only) · `memory_loop` (shared unfinished threads: `open` /
+`close` / `list`) · `memory_private` (append-only daily notes + single open debt, isolated from search and injection).
 
 ## Persona and undo-by-oplog
 
@@ -146,15 +152,22 @@ It has to stay separate: memory is filtered by usefulness, and this place is mea
 criteria at all**. `store.js` must not import it (`verify` enforces that). It is allowed to stay empty — and filling it
 with "nothing today" is worse than leaving it blank.
 
+## Evaluation: how much does it actually retain?
+
+`lib/replay*.js` + `scripts/` + `labels/` measure historical session windows against real `memory_write` ground truth
+with deterministic, zero-model-in-the-ruler scoring. Full report in [EVAL-CONCLUSION.md](EVAL-CONCLUSION.md):
+**pair recall 0.467 / precision 0.875; decision-level recall 0.137; 78.9% of misses come from candidate extraction rather than normalization.**
+
 ## Verify
 
 ```sh
-node --test "test/*.test.mjs"   # 225 tests
-node scripts/verify.mjs         # 36 checks against a locally installed DSH runtime
+node --test "test/*.test.mjs"          # 418 tests
+node scripts/verify.mjs                # 64 checks against a locally installed DSH runtime
+node scripts/verify.mjs --structural-only # 48 host-free structural & caliber checks (used in CI)
 ```
 
-`verify.mjs` needs a real DSH install (it validates JSON-Schema support against `@deepseek-ai/dsh-tools`).
-Point it at one with `DSH_NODE_MODULES=<DSH install>/resources/dsh/node_modules`.
+`verify.mjs` validates JSON-Schema support against `@deepseek-ai/dsh-tools` (auto-discovered from `~/.dsh/profiles/node_modules`,
+`~/.dsh/runtime-nm/dsh/node_modules`, or `DSH_NODE_MODULES=<DSH install>/resources/dsh/node_modules`).
 
 ## License
 

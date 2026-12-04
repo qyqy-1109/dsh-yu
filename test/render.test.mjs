@@ -512,3 +512,98 @@ test('人格页：太极为阳 —— 亮/暖/近/实/一，且不许借用深�
   assert.ok(source.includes('.ml-yang .ml-tl::before'), '成长记录要有自己的点');
   assert.equal(source.includes('border-left:1px solid var(--rule)}'), false, '阳不靠细竖线分割');
 });
+
+test('轮询签名：人格页新增未完话头、记忆海改参数或重写摘要时，签名不得误判恒等而吞掉刷新', async () => {
+  installDom();
+  let selfPayload = {
+    core: { text: '先量再下结论' },
+    principles: [],
+    choices: [],
+    oplog: [],
+    loops: { open: [], closed: [], block: null },
+    composed: { text: '先量再下结论', chars: 6 },
+    budget: { coreChars: 6, coreMax: 120, principleCount: 0, principleLimit: 9, totalChars: 6, totalMax: 600 },
+    counts: { live: 0, retired: 0, adds: 0, merges: 0, retires: 0 },
+  };
+  let seaPayload = {
+    memories: [],
+    slots: [],
+    summaries: [{ id: 'sum-1', topic: '检索', text: '旧抽取式摘要', generator: 'extractive', memberCount: 6, createdAt: 100 }],
+    events: [{ ts: 1000, kind: 'summary.compact', payload: {} }],
+    counts: { active: 0, archived: 0, constraintsRelaxed: 0 },
+    cfg: { maxActiveMemories: 2000, maxArchive: 500, dedupeThreshold: 0.72, recallThreshold: 0.18, halfLifeDays: 30 },
+    health: { layers: [] },
+    summarize: { enabled: true, engine: '待发现', pending: 1, active: true },
+    recallCount: 0,
+  };
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = async (url) => {
+    const u = String(url);
+    if (u.includes('/api/self')) return { ok: true, status: 200, json: async () => selfPayload };
+    if (u.includes('/api/timeline')) return { ok: true, status: 200, json: async () => ({ days: [] }) };
+    if (u.includes('/api/state') || u.endsWith('/memory-loom') || u.endsWith('/memory-loom/')) {
+      return { ok: true, status: 200, json: async () => seaPayload };
+    }
+    return { ok: true, status: 200, json: async () => ({ ok: true }) };
+  };
+  try {
+    const { loaded, hooks } = await loadPlugin();
+    const PersonaPage = loaded.__internals.PersonaPage;
+    renderRoot(PersonaPage, hooks);
+    await new Promise((resolve) => setImmediate(resolve));
+    const beforeTree = renderRoot(PersonaPage, hooks).tree;
+    assert.ok(JSON.stringify(beforeTree).includes('0 条悬着'), '初始没有悬着的话头');
+
+    // 只变 loops，不变 core / principles / choices / oplog
+    selfPayload = {
+      ...selfPayload,
+      loops: {
+        open: [{ id: 'loop-1', text: '把评估集全量跑完', openedBy: 'user', openedAt: 2000 }],
+        closed: [],
+        block: { text: '- 把评估集全量跑完', count: 1 },
+      },
+    };
+    renderRoot(PersonaPage, hooks);
+    await new Promise((resolve) => setImmediate(resolve));
+    const afterTree = renderRoot(PersonaPage, hooks).tree;
+    assert.ok(JSON.stringify(afterTree).includes('把评估集全量跑完'), 'loops 变化后人格页必须刷新');
+
+    // 记忆海：只变 cfg 与摘要 generator，不变 memories 长度与 hits
+    const seaHooks = createHooks();
+    const { loaded: seaLoaded } = await loadPlugin();
+    // 复用同一个新 hooks 实例渲染 MemorySeaPage
+    void seaHooks;
+    const MemorySeaPage = seaLoaded.__internals.MemorySeaPage;
+    const seaPlugin = await (async () => {
+      const h = createHooks();
+      let entry = null;
+      globalThis.window.__ModuleLoader__ = { load: (v) => { entry = v; } };
+      const src = await readFile(new URL('../lib/client.js', import.meta.url), 'utf8');
+      new Function('window', 'document', src)(globalThis.window, globalThis.document);
+      const mod = entry.factory((id) => ({
+        react: h.api,
+        'react-dom': { createPortal: (n) => n },
+        'react/jsx-runtime': { jsx: h.createElement, jsxs: h.createElement, Fragment: h.api.Fragment },
+      }[id] ?? {}));
+      return { page: mod.__internals.MemorySeaPage, hooks: h };
+    })();
+    void MemorySeaPage;
+    renderRoot(seaPlugin.page, seaPlugin.hooks);
+    await new Promise((resolve) => setImmediate(resolve));
+    const seaBefore = JSON.stringify(renderRoot(seaPlugin.page, seaPlugin.hooks).tree);
+    assert.ok(seaBefore.includes('0.72'), '初始显示查重 0.72');
+
+    seaPayload = {
+      ...seaPayload,
+      cfg: { ...seaPayload.cfg, dedupeThreshold: 0.81 },
+      summaries: [{ ...seaPayload.summaries[0], generator: 'llm' }],
+      summarize: { ...seaPayload.summarize, pending: 0, active: false },
+    };
+    renderRoot(seaPlugin.page, seaPlugin.hooks);
+    await new Promise((resolve) => setImmediate(resolve));
+    const seaAfter = JSON.stringify(renderRoot(seaPlugin.page, seaPlugin.hooks).tree);
+    assert.ok(seaAfter.includes('0.81'), '调参修改 cfg 后页脚必须刷新，不能被旧签名拦住');
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});

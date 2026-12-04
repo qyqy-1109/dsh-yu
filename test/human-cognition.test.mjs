@@ -1,14 +1,14 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { MemoryStore, buildContractBlocks } from '../lib/store.js';
 import { analyzeGrowth, contractCost, growthCurve } from '../lib/growth.js';
 import { computeHealth } from '../lib/health.js';
-import { apply, renderInjection, runOffStageReflection } from '../lib/index.js';
-import { defaultPrivateDir, openLoop, closeLoop, readNote, wake } from '../lib/private.js';
+import { apply, appendDiagLine, renderInjection, runOffStageReflection } from '../lib/index.js';
+import { defaultPrivateDir, openLoop, closeLoop, readNote, statusLoop, wake } from '../lib/private.js';
 
 const DAY = 86_400_000;
 
@@ -191,9 +191,16 @@ test('点名 supersedes 时，近重复也必须走改写而不是查重', async
       kind: 'constraint',
       text: '面试题只交架构图、关键片段与测试思路，不交可运行实现；不接对方账号与真实数据',
     });
+    const nextText = '面试题只交架构图、关键片段与测试思路，不交可运行实现；不接对方账号与真实数据，不连他们环境';
+    const preview = store.previewWrite({
+      kind: 'constraint',
+      text: nextText,
+      supersedes: [first.id],
+    });
+    assert.equal(preview.action, 'create', 'previewWrite 也必须识别点名 supersedes，不能和 write 各说一套');
     const second = await store.write({
       kind: 'constraint',
-      text: '面试题只交架构图、关键片段与测试思路，不交可运行实现；不接对方账号与真实数据，不连他们环境',
+      text: nextText,
       supersedes: [first.id],
     });
     assert.equal(second.status, 'created', '点名取代时不许被查重吞成 deduped');
@@ -545,6 +552,8 @@ test('宿主链路：去静默覆盖、空库满轮提醒、新会话别后时�
     assert.equal(silentRes.action, 'silent', '模型返回 NONE 时保持沉默，不凑日记');
 
     llmReply = '刚才聊到「不替人做决定」时，我意识到克制比聪明更难。';
+    await openLoop({ dir: privDir, text: '回去复盘那次误判的根因' });
+    await wake({ dir: privDir });
     const notedRes = await runOffStageReflection({
       llmService: mockLlm,
       route: { provider: 'deepseek-official', model: 'deepseek-chat' },
@@ -552,6 +561,10 @@ test('宿主链路：去静默覆盖、空库满轮提醒、新会话别后时�
       privateDir: privDir,
     });
     assert.equal(notedRes.action, 'noted');
+    const loopAfterReflection = await statusLoop({ dir: privDir });
+    assert.equal(loopAfterReflection.chance, true, '后台散场回味看不见欠账，不得静默替人工 wake 销账');
+    await assert.rejects(() => wake({ dir: privDir }), /没结账/, '未手动结账前再次 wake 仍须被拦住');
+    await closeLoop({ dir: privDir, reason: '测试收尾结清' });
     const privNote = await readNote({ dir: privDir, day: notedRes.day });
     assert.match(privNote.text, /克制比聪明更难/, '感悟应写入隔离的私人笔记');
 
@@ -596,5 +609,165 @@ test('拒写回执：自动捕获被契约块预算顶回来时，注入头必�
   } finally {
     await host.dispose();
     await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 60 });
+  }
+});
+
+test('口径闭环：自我块含后缀预算与棘轮、历史契约曲线还原已归档项、写重不免死重、窗口截断不谎报断链', async () => {
+  const { store, file, cleanup } = await makeTempStore({ selfContractBudget: 42, compactAt: 4, summaryMinMembers: 4, compactKeepRatio: 0 });
+  try {
+    // ① 自我块后缀计入真实预算，selfView.injected 与注入同源，且存量超限时允许不增长合并（棘轮）
+    const ev = await store.write({ kind: 'fact', text: '底层实测结论：每次改动都要核对行号' });
+    const p1 = await store.addPrinciple({ text: '先核行号再下判断', reason: '实测一', evidence: [ev.id] });
+    const p2 = await store.addPrinciple({ text: '口径只留唯一来源', reason: '实测二', evidence: [ev.id] });
+    await store.recordPrincipleEvidence({ id: p1.id, result: 'broken', note: '漏核过一次' });
+    // 加上「（曾看走眼 1 次，遇反例收着说）」（18 字）后，injected 已达 8+1+8+18 = 35 字
+    const view = store.selfView();
+    assert.match(view.injected.text, /曾看走眼 1 次/, 'selfView.injected 必须包含真实注入后缀');
+    assert.equal(view.budget.totalChars, view.injected.chars, '预算用量必须按真实注入长度计算');
+    await assert.rejects(
+      () => store.addPrinciple({ text: '再塞十个字进去试试看', reason: '三', evidence: [ev.id] }),
+      /超过契约预算/,
+      '含反例后缀超出 42 字预算时必须在写入期拒写',
+    );
+    // 模拟另一条也记了 broken 导致存量已超预算（35 + 18 = 53 > 42），此时合并两条必须走棘轮放行而非锁死
+    await store.recordPrincipleEvidence({ id: p2.id, result: 'broken', note: '也漏过一次' });
+    const merged = await store.mergePrinciples({
+      ids: [p1.id, p2.id],
+      text: '核准行号并守住单一来源',
+      reason: '两条收敛为一句',
+    });
+    assert.equal(merged.ok, true, '存量超预算时，压缩总字数的合并必须通过棘轮');
+
+    // ② 历史曲线：后续记 proven 刷新 lastAt 不得抹掉早期桶里的 broken；后来归档的约束在早期桶里仍计契约开销
+    const baseNow = Date.now();
+    const cOld = await store.write({ kind: 'constraint', text: '早期生效的硬禁令：不许静默截断' });
+    store.byId(cOld.id).createdAt = baseNow - 20 * DAY;
+    store.byId(cOld.id).status = 'archived';
+    store.byId(cOld.id).archivedAt = baseNow - 2 * DAY;
+    // 把合并后原理的诞生与反例拨到 18 天前，再在 1 天前记一次 proven 刷新 lastAt
+    const liveP = store.state.self.principles.find((row) => row.id === merged.id);
+    liveP.born = baseNow - 18 * DAY;
+    const brokenOp = {
+      id: 'op-broken-early',
+      ts: baseNow - 15 * DAY,
+      op: 'evidence',
+      target: merged.id,
+      before: null,
+      after: 'broken',
+      reason: '早期反例',
+      evidence: [],
+      source: 'tool',
+      targets: [],
+      undoneAt: null,
+    };
+    store.state.self.oplog.push(brokenOp);
+    await store.recordPrincipleEvidence({ id: merged.id, result: 'proven', note: '昨天刚应验一次' });
+
+    const curve = growthCurve(store.state, { now: baseNow, buckets: 4, bucketDays: 7, contract: store.cfg });
+    const midBucket = curve.buckets.find((b) => b.end > baseNow - 14 * DAY && b.end <= baseNow - 3 * DAY);
+    assert.ok(midBucket !== undefined, '应有处于归档前、反例后的中间历史桶');
+    assert.ok(
+      midBucket.contractChars >= [...'1. 早期生效的硬禁令：不许静默截断'].length + [...'核准行号并守住单一来源（曾看走眼 1 次，遇反例收着说）'].length,
+      `中间桶应同时计入当时仍活跃的约束与当时的反例后缀（实测 ${midBucket.contractChars}）`,
+    );
+
+    // ③ 仅查重命中过（hits=1, recallHits=0）但从未被召回的老条目，满期后仍应入选死重清理
+    const dupFact = await store.write({ kind: 'fact', text: '一条写了两次但从未被问到的孤立事实' });
+    const dupAgain = await store.write({ kind: 'fact', text: '一条写了两次但从未被问到的孤立事实' });
+    assert.equal(dupAgain.status, 'deduped');
+    assert.equal(store.byId(dupFact.id).hits, 1);
+    assert.equal(store.byId(dupFact.id).recallHits, 0);
+    store.byId(dupFact.id).createdAt = baseNow - 10 * DAY;
+    assert.ok(
+      store.unusedCandidates({ olderThanDays: 7 }).some((row) => row.id === dupFact.id),
+      '只被写重累加过 hits、从未真正被召回的条目不应永久豁免死重清理',
+    );
+
+    // ④ 窗口截断时，snapshot 的摘要 missingCount 仍基于全库判定，不谎报"原文已不在库"
+    for (let i = 0; i < 5; i += 1) {
+      await store.write({ kind: 'fact', text: `统一缓存失效规则测试记录第 ${i} 条结论` });
+    }
+    assert.ok(store.state.summaries.length >= 1, '应生成至少一条摘要');
+    const tinyShot = store.snapshot({ memoryLimit: 1 });
+    assert.equal(tinyShot.totals.truncated, true);
+    assert.equal(tinyShot.summaries[0].missingCount, 0, '即使面板窗口只取最新 1 条，全库仍在的摘要原文 missingCount 必须为 0');
+
+    // ⑤ 老库迁移校准：模拟旧版把 bornFrom.length 塞进 proven 的存量文件，open() 后应按 oplog 归零
+    const rawOnDisk = JSON.parse(await readFile(file, 'utf8'));
+    rawOnDisk.meta.provenRecalibrated = false;
+    rawOnDisk.self.principles.push({
+      id: 'legacy-p',
+      text: '旧版写下即显示验三的原理',
+      born: baseNow - 5 * DAY,
+      bornFrom: [ev.id, dupFact.id, cOld.id],
+      evidence: { proven: 3, broken: 0, lastAt: baseNow - 5 * DAY, lastPointer: ev.id },
+      status: 'live',
+      retiredAt: null,
+      retiredReason: null,
+    });
+    await writeFile(file, `${JSON.stringify(rawOnDisk, null, 2)}\n`, 'utf8');
+    const reloaded = new MemoryStore({ storePath: file });
+    await reloaded.open();
+    const calibrated = reloaded.selfPrinciples().find((row) => row.id === 'legacy-p');
+    assert.equal(calibrated.evidence.proven, 0, '未经事后验证的旧原理应被幂等校准回 proven=0');
+  } finally {
+    await cleanup();
+  }
+});
+
+test('写盘减负与日志封顶：高频召回埋点独立配额、单行序列化与 client-diag.log 截留', async () => {
+  const { dir, file, store, cleanup } = await makeTempStore({ recallEventsKeep: 6, eventsKeep: 50 });
+  try {
+    // ① 记忆正文故意包含类似顶层键名的 JSON 片段，验证非正则序列化不会误伤正文
+    const trickyText = '记录一段文本："events": [\n  "不该被压平"\n] 与共激活策略说明';
+    const first = await store.write({ kind: 'fact', text: trickyText });
+    const second = await store.write({ kind: 'world', text: '共激活配对锚点：单文件库落盘优化策略说明' });
+    assert.equal(store.byId(first.id)?.text, trickyText);
+
+    // 连续跑 10 轮召回（产生 20 条 recall + recall.entries），超过 recallEventsKeep=6
+    for (let turn = 0; turn < 10; turn += 1) {
+      const snap = store.buildRecall('共激活 单文件 落盘 优化');
+      await store.commitRecallTurn({
+        snapshot: { ...snap, sessionId: `s-${turn}` },
+        scoredIds: [first.id, second.id],
+        usedIds: [],
+      });
+    }
+
+    const recallTelemetry = store.state.events.filter((e) => e.kind === 'recall' || e.kind === 'recall.entries');
+    const writeEvents = store.state.events.filter((e) => e.kind === 'write.create');
+    assert.equal(recallTelemetry.length, 6, '高频召回埋点应被独立限制在 recallEventsKeep 配额内');
+    assert.equal(writeEvents.length, 2, '早期的低频治理事件 write.create 绝不能被日常读轮次冲掉');
+
+    // snapshot().events 即使经历大量读轮次仍保留治理事件
+    const panelEvents = store.snapshot().events;
+    assert.ok(panelEvents.some((e) => e.kind === 'write.create'), '面板流水快照应保住治理事件');
+
+    // ② 紧凑序列化校验：磁盘文本与 exportJson 完全一致，recall.entries 单条只占 1 行，且正文完好无损
+    const diskText = await readFile(file, 'utf8');
+    const exported = await store.exportJson();
+    assert.equal(diskText, exported, 'exportJson 必须与磁盘上的形状逐字节一致');
+    const recallLines = diskText.split('\n').filter((line) => line.includes('"kind":"recall.entries"'));
+    assert.equal(recallLines.length, 3, '每条 recall.entries 埋点应压缩为单行 JSON');
+    const parsedDisk = JSON.parse(diskText);
+    assert.equal(parsedDisk.memories.find((row) => row.id === first.id)?.text, trickyText);
+
+    // ③ O(1) idMap 在硬删后立即同步失效，不留幽灵引用
+    await store.forget(second.id, { hard: true });
+    assert.equal(store.byId(second.id), undefined, '硬删后 byId 应立即返回 undefined');
+
+    // ④ client-diag.log 超过上限时截留尾部并对齐换行，不截出半个中文字符
+    const diagFile = join(dir, 'client-diag.log');
+    const chunkLine = `${new Date().toISOString()} {"kind":"render-error","msg":"中文多字节边界测试条目"}\n`;
+    for (let i = 0; i < 30; i += 1) {
+      await appendDiagLine(diagFile, `${i}:${chunkLine}`, 1024, 512);
+    }
+    const diagStat = await stat(diagFile);
+    assert.ok(diagStat.size <= 1024, `诊断日志超过阈值后应被截留回上限以内（实测 ${diagStat.size} bytes）`);
+    const diagContent = await readFile(diagFile, 'utf8');
+    assert.equal(diagContent.includes('\uFFFD'), false, '按 0x0a 换行截断不得产生乱码替代符');
+    assert.match(diagContent, /^29:/m, '最新写入的一行必须保留在截留后的日志末尾');
+  } finally {
+    await cleanup();
   }
 });

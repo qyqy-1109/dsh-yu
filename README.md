@@ -13,7 +13,7 @@
 
 ## 现在是什么状态
 
-- 版本 **0.77.0**；402 测试 / `verify` 59 项全绿。
+- 版本 **0.79.0**；418 测试 / `verify` 64 项全绿。
 - 引擎（写路径治理、按输入召回、证伪式成长读数）与人格层（内核 / 原理 / 取舍 / 私人记录 / 两页 UI）在同一个包里。
 - 评估线已经跑通并收口，结论写在 [EVAL-CONCLUSION.md](EVAL-CONCLUSION.md)：
   **pair 覆盖 0.467 / 精度 0.875；决定级复现 0.137；漏检里 78.9% 是"没抽出来"。**
@@ -178,8 +178,8 @@ node scripts/calibrate-compare.mjs --schema labels/schema-pairs.jsonl \
 ## 验证
 
 ```bash
-node --test "test/*.test.mjs"   # 414 项
-node scripts/verify.mjs         # 62 项结构与口径检查
+node --test "test/*.test.mjs"   # 418 项
+node scripts/verify.mjs         # 64 项结构与口径检查（无宿主 CI 可传 --structural-only）
 ```
 
 `verify` 查的是"口径不许漂移"那类事：注入块的拼法与曲线算法是否同一份、取舍是否真的不查重、

@@ -20,6 +20,8 @@ jobs:
       # 插件零运行时依赖，不需要 install
       - name: test
         run: node --test test/*.test.mjs
+      - name: verify (structural)
+        run: node scripts/verify.mjs --structural-only
       - name: publish
         run: npm publish --access public --provenance
         env:

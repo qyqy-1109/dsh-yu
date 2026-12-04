@@ -36,12 +36,18 @@ import { pathToFileURL } from 'node:url';
  *
  * @returns {string}
  */
+const STRUCTURAL_ONLY = process.argv.includes('--structural-only');
+
 function findDshNodeModules() {
+  if (STRUCTURAL_ONLY) return null;
   const explicit = process.env.DSH_NODE_MODULES?.trim();
   if (explicit !== undefined && explicit.length > 0) return explicit;
 
   const home = process.env.DSH_HOME?.trim() ?? join(homedir(), '.dsh');
-  const candidates = [join(home, 'profiles', 'node_modules')];
+  const candidates = [
+    join(home, 'profiles', 'node_modules'),
+    join(home, 'runtime-nm', 'dsh', 'node_modules'),
+  ];
   for (const root of [process.env.LOCALAPPDATA, process.env.APPDATA]) {
     if (typeof root !== 'string' || root.length === 0) continue;
     const programs = join(root, 'Programs');
@@ -56,6 +62,7 @@ function findDshNodeModules() {
   }
   console.error('找不到 DSH 运行时的 node_modules。请设置环境变量：');
   console.error('  DSH_NODE_MODULES=<DSH 安装目录>/resources/dsh/node_modules');
+  console.error('（无宿主 CI 环境可传 --structural-only 仅跑结构与口径门禁）');
   process.exit(1);
 }
 
@@ -73,9 +80,12 @@ function check(name, run) {
     });
 }
 
-// ── ① 真实 dsh-tools 校验工具 schema ──
-const toolsModuleUrl = pathToFileURL(join(NODE_MODULES, '@deepseek-ai', 'dsh-tools', 'lib', 'index.js')).href;
-const { assertSupportedJsonSchema } = await import(toolsModuleUrl);
+// ── ① 真实 dsh-tools 校验工具 schema（--structural-only 时跳过宿主专有包） ──
+let assertSupportedJsonSchema = null;
+if (NODE_MODULES !== null) {
+  const toolsModuleUrl = pathToFileURL(join(NODE_MODULES, '@deepseek-ai', 'dsh-tools', 'lib', 'index.js')).href;
+  ({ assertSupportedJsonSchema } = await import(toolsModuleUrl));
+}
 
 const captured = { tools: [], sections: [], routes: [], listeners: [] };
 const stubCtx = {
@@ -121,13 +131,17 @@ await check('host: 注册了 8 个工具', () => {
   if (captured.tools.length !== 8) throw new Error(`expected 8 tools, got ${captured.tools.length}`);
 });
 
-for (const tool of captured.tools) {
-  await check(`schema: ${tool.name}.parameters 属于受支持子集`, () => {
-    assertSupportedJsonSchema(tool.parameters);
-  });
-  await check(`schema: ${tool.name}.output.schema 属于受支持子集`, () => {
-    assertSupportedJsonSchema(tool.output.schema);
-  });
+if (assertSupportedJsonSchema !== null) {
+  for (const tool of captured.tools) {
+    await check(`schema: ${tool.name}.parameters 属于受支持子集`, () => {
+      assertSupportedJsonSchema(tool.parameters);
+    });
+    await check(`schema: ${tool.name}.output.schema 属于受支持子集`, () => {
+      assertSupportedJsonSchema(tool.output.schema);
+    });
+  }
+} else {
+  console.log('SKIP  schema: --structural-only 模式，跳过 16 项 @deepseek-ai/dsh-tools 子集校验');
 }
 
 await check('host: prompt 段落 order 是有限数', () => {
@@ -159,6 +173,20 @@ await check('client: 页脚版本与 package.json 一致', async () => {
   const pkg = JSON.parse(await readFile(join(process.cwd(), 'package.json'), 'utf8'));
   if (!source.includes(`CLIENT_VERSION = '${pkg.version}'`)) {
     throw new Error(`页脚版本与包版本不一致：package.json 是 ${pkg.version}`);
+  }
+});
+
+await check('docs: README.md 状态区版本与 package.json 一致', async () => {
+  const pkg = JSON.parse(await readFile(join(process.cwd(), 'package.json'), 'utf8'));
+  const readme = await readFile(join(process.cwd(), 'README.md'), 'utf8');
+  if (!readme.includes(`版本 **${pkg.version}**`)) {
+    throw new Error(`README.md 状态区版本落后于 package.json（期望包含「版本 **${pkg.version}**」）`);
+  }
+});
+
+await check('client: WebGL 星仪具备历史回放连线裁剪、聚焦筛线与上下文丢失自愈', () => {
+  for (const token of ['uScrubSec', 'syncFocusEdges', 'webglcontextlost', 'webglcontextrestored']) {
+    if (!source.includes(token)) throw new Error(`WebGL 星仪缺少 ${token}`);
   }
 });
 

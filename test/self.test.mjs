@@ -248,8 +248,10 @@ test('原理：必须挂证据，且单条有字数上限', async () => {
     const result = await store.addPrinciple({ text: '先量再改', reason: '实测过一次', evidence: [id] });
     assert.equal(result.live, 1);
     const [row] = store.livePrinciples();
-    assert.equal(row.evidence.proven, 1);
+    assert.equal(row.evidence.proven, 0, '出生时挂的是立论依据 bornFrom，事后验证过才算 proven');
     assert.deepEqual(row.bornFrom, [id]);
+    const verified = await store.recordPrincipleEvidence({ id: row.id, result: 'proven', note: '新会话里再次应验' });
+    assert.equal(verified.evidence.proven, 1, '记过一次事后验证才涨到 1');
   } finally {
     await close(dir);
   }

@@ -17,6 +17,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 
 import { analyzeGrowth, collapseTokens } from '../lib/growth.js';
+import { DEFAULTS, TUNABLE_TEXT, clampTunable, clampTunableText } from '../lib/store.js';
 
 /** 解析命令行。只认白名单参数，拼错就报错退出，不猜。 */
 function parseArgs(argv) {
@@ -159,8 +160,22 @@ async function main() {
     process.exit(1);
   }
 
+  const contractCfg = { ...DEFAULTS };
+  if (state?.cfgOverrides !== null && typeof state?.cfgOverrides === 'object') {
+    for (const [key, value] of Object.entries(state.cfgOverrides)) {
+      if (Object.hasOwn(TUNABLE_TEXT, key)) {
+        const textVal = clampTunableText(key, value);
+        if (textVal !== null) contractCfg[key] = textVal;
+      } else {
+        const numVal = clampTunable(key, value);
+        if (numVal !== null) contractCfg[key] = numVal;
+      }
+    }
+  }
+
   const report = analyzeGrowth(state, {
     now: args.now ?? Date.now(),
+    contract: contractCfg,
     ...(args.kinds === null ? {} : { kinds: args.kinds }),
   });
 
