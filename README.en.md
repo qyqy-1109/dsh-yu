@@ -1,63 +1,73 @@
 # yu (余)
 
-Cross-session **memory + persona** layer for **DeepSeek Harness**: layered memory with write-path
-governance on one side, and a persona made of a locked core, a principles ledger and a choices ledger
-on the other.
+Cross-session **memory + persona** layer for **DeepSeek Harness (DSH)**: governed multi-layer memory and deterministic per-turn recall on one side, and an evolving persona (human-locked core, principles ledger, choices spectrum, and isolated private notes) on the other — backed by a reproducible, zero-model-in-the-ruler evaluation suite.
 
-> Former name: `dsh-memory-loom`. It stopped being only about memory — half of it is now "who I am".
-> *yu* is the remainder after compression, which is the whole thesis: growth is compression, not accumulation.
+> *yu* (余) means the remainder after compression — the core thesis of this project:
+> **growth comes from compression rather than accumulation; what remains is who you are.**
 
-> Install identity: `@qyqy-1109/yu` (renamed in 0.56.0, after verifying a scoped name in a throwaway
-> profile first). The plugin id, HTTP routes and data directory still say `memory-loom` — renaming does
-> not move your store, `~/.dsh/memory-loom/store.json` keeps working.
-
-Cross-session memory for **DeepSeek Harness (DSH)** — governed writes, per-turn recall, and a visual memory map.
+> **Repository & package identity**: hosted at `qyqy-1109/dsh-yu`. The `package.json` name, plugin id, HTTP routes, and data directory remain `dsh-memory-loom` / `~/.dsh/memory-loom/` so Electron-managed desktop profiles load cleanly without migrating existing stores.
+>
+> 中文完整说明见 [README.md](README.md) · Design specs: [docs/specs/](docs/specs/) · Evaluation report: [EVAL-CONCLUSION.md](EVAL-CONCLUSION.md)
 
 ![Memory map panel](docs/preview-7-memories.png)
 
-> 中文说明见 [README.md](README.md)。The panel chrome is bilingual (zh/en); memory contents stay in whatever language you wrote them.
+## Current Status
 
-## What it does
-
-| Layer | What happens |
-|---|---|
-| Write path | One governance chain: dedupe (with polarity/number guards) → supersede → persist → capacity eviction → archive trim |
-| Four layers | `memories` (short facts) · `summaries` (compressed clusters) · `slots` (overwritable state) · `events` (audit trail) |
-| Recall | Read gate first, then every turn's first step injects: constraints → who I am → open loops → slots → episodes → world top3 → facts top3 (with age/weak flags) → summaries |
-| Forgetting | Weight decay by half-life, soft archive (`reason: capacity/superseded/summarized/bulk-log`), every entry restorable |
-| Panel | Two pages in the host's `main` slot plus sidebar entries: the 3D memory map (six-layer health lamps, recall trail, audit log) and a **Persona** page (core / principles / growth log) |
-
-## Design choices
-
-- **Zero runtime dependencies, no network calls, no embeddings.** Tokenization is CJK bigrams + ASCII words; ranking is
-  IDF-weighted query coverage (`lib/rank.js`) with a small domain alias table (`lib/aliases.js`).
-  Trade-off: paraphrases are missed, but it is offline, deterministic and regression-testable.
-- **No model call on the write path.** Summaries are extractive (cluster + pick complementary points); an optional
-  background rewrite may use `ctx.llm` afterwards, with timeout and fallback. Writing never waits for a model.
-- **Single JSON store, atomically published** (temp file → fsync → rename), all writes serialized.
-- **Contract block budgets are write gates, never silent truncation.** Per-turn unconditional blocks are capped
-  (`constraintBlockBudget: 600`, `selfContractBudget: 600`, `slotBlockBudget: 400`, `loopBlockBudget: 120`;
-  `maxWorld: 600` for the retrieved world pool). Over-budget stores follow a ratchet (only smaller replacements pass),
-  and both runtime injection and growth curves share a single `buildContractBlocks` source of truth.
-- **Persona is diff-only.** `state.self` = core (your worldview, ≤120 chars, written **only by the human** in
-  the panel) + principles (≤40 chars each, max 9, each carrying a `proven`/`broken` evidence ledger) + an op log
-  that stores operations rather than text snapshots. Every change needs a `reason`; budgets are write gates that
-  reject instead of silently truncating. The model has no entry point for the core — a thing that can rewrite
-  its own worldview judges "should I change this" with the already-changed self.
+- **Version 0.80.1** — 419 unit tests and 65 `verify` checks (49 host-free structural checks in CI) passing.
+- Panel UI chrome is bilingual (`zh`/`en`); stored memories stay in whatever language they were written in.
 
 ## Install
 
 ```sh
+# Option 1: install directly from GitHub into the default desktop profile
+dsh plugin --profile desktop add github:qyqy-1109/dsh-yu
+
+# Option 2: clone locally first (recommended for development & running verify)
 git clone https://github.com/qyqy-1109/dsh-yu.git
 cd dsh-yu
 dsh plugin --profile desktop add .
-# restart DSH afterwards (profile bundle + manifest changes are not part of HMR)
 ```
 
-A "Memory Loom" entry appears in the left sidebar next to Plugins, with two pages: **Memory map** (what happened)
-and **Persona** (who I am).
+Restart DSH afterwards (profile bundle and manifest changes are outside HMR). Two entries appear in the left sidebar next to Plugins: **Memory Sea** (what happened) and **Persona** (who I am).
 
-## Configure (profile `cordis.patch.yml`)
+## Architecture Overview
+
+| Area | How it works |
+|---|---|
+| Write governance | Single `MemoryStore.write()` pipeline: actor-normalized dedupe (`0.72`) → polarity & number guards → explicit `supersedes` / `relax` → capacity eviction & soft archive |
+| Memory layers | `memories` (facts, episodes, world, constraints, choices) · `summaries` (2-generation capped, verifiable, reversible) · `slots` (`entity × attr` state) · `events` (audit trail) |
+| Per-turn recall | Read gate first, then ordered injection: constraints → `【我是谁】` → `【还没说完】` → slots → episodes → world → facts (with age/weak flags) → summaries |
+| Persona growth | Human-only `core` + evidence-backed `principles` + `choice` fork clustering (`groupChoiceRows`), internalization proposals, 3-tier epistemic humility, and deduplicated introspection nudges |
+| Panel | Two full-slot `main` pages: a 3D WebGL star globe (historical time-scrubbing, focus edge filtering, instant 6-layer health diagnostics) and an editorial Persona page |
+
+## Key Design Decisions
+
+- **Zero runtime dependencies, no embeddings, no model call on the write path.** Tokenization uses CJK bigrams + ASCII words with IDF-weighted coverage (`lib/rank.js`) and domain aliases (`lib/aliases.js`). Summaries start extractive and may optionally be rewritten asynchronously via `ctx.llm` with polarity preservation and member back-testing.
+- **Single source of truth for contract budgets.** Unconditional per-turn blocks (`constraintBlockBudget: 600`, `selfContractBudget: 600`, `slotBlockBudget: 400`, `loopBlockBudget: 120`; item caps `12` each for constraints/slots) are built exclusively by `buildContractBlocks` — shared by runtime injection and growth curves (including principle counter-evidence suffixes). Over-budget writes are rejected rather than silently truncated; legacy over-budget stores follow a shrink-only ratchet.
+- **Exposure (`recallHits`) is separated from write-dedupe (`hits`).** Repeating a fact twice no longer disguises it as "recalled"; dead-weight cleanup and staleness checks inspect `recallHits` and exempt entries cited in `sources` / `bornFrom`.
+- **Compact atomic persistence.** Single JSON store published via temp-file → fsync → rename, with compact single-line serialization for `edges` and `events` and a dedicated `200`-entry rolling quota for high-frequency recall telemetry.
+
+## Tools Exposed to the Model
+
+- `memory_write` — single or batch (≤20) governed writes with `supersedes` and causal `sources`.
+- `memory_search` — keyword + `since`/`until` timeline search.
+- `memory_forget` / `memory_restore` — soft archive / hard delete, single-item restore, or full summary rollback.
+- `memory_stats` — layer counts, contract block budgets, and falsifiable growth metrics.
+- `memory_self` — persona ledger (`read` / `add` / `merge` / `retire` / `evidence` / `restore`); `core` is strictly read-only to the model and every mutation requires a `reason`.
+- `memory_loop` — shared unfinished threads between user and agent (`open` / `close` / `list`, ≤3 items / 120 chars, closing requires a reason).
+- `memory_private` — append-only daily `.md` notes + single-slot open debt (`open.json`), structurally isolated from `store.js`, search, injection, and metrics.
+
+## Persona Growth Loop (Zero Auto-Rewrite)
+
+A static ledger stalls if every `kind='choice'` stays an isolated `1:0` singleton and principles never accumulate `proven`/`broken` evidence. Version `0.80` connects the feedback loop **without ever auto-editing persona**:
+
+1. **Bidirectional choice clustering (`groupChoiceRows`)**: aligns synonymous explicit `choiceAxis` poles and groups unlabelled trade-offs via dual-pole tension lexicons (marked `inferred: true` without mutating disk; explicitly badged `推断轴` vs `归轴` in the UI). Concrete life forks stay separate while recurring engineering/style trade-offs surface clear `6:0` vs `50/50` distributions.
+2. **Internalization candidates**: consistent choice axes (≥3 picks, ≥75% directional skew) and recurring self-reflection clusters surface as principle candidates with traceable `evidenceIds`.
+3. **Three-tier epistemic humility & `dormant` detection**: new principles start at `proven: 0` (birth citations are not post-hoc validation). Counter-examples append calibrated caveats until `proven >= broken * 3` clears them or `broken > proven` flags retirement; principles untouched for 21+ days are marked `dormant`.
+4. **Signature-deduplicated introspection mirror**: `agent/pre-step` surfaces a one-line `【人格内省提醒】` only when the set of shaken principles or internalization candidates actually changes, leaving all `memory_self` edits to the model's explicit judgment.
+5. **Persona-aware off-stage reflection**: switching away from a 6+ turn conversation triggers a quiet reflection informed by `【我是谁】`, allowed only to stay silent or append a note to `private/` without consuming `wake` debt.
+
+## Configuration (`cordis.patch.yml`)
 
 ```yaml
 - id: memory-loom
@@ -67,108 +77,30 @@ and **Persona** (who I am).
     dedupeThreshold: 0.72
     maxActiveMemories: 2000
     maxArchive: 500
+    maxWorld: 600
     halfLifeDays: 30
     injectRecall: true
     autoCapture: true
+    offStageReflection: true
     storePath: ''            # empty = $DSH_HOME/memory-loom/store.json
 ```
 
-## Tools exposed to the model
+## Evaluation & Verification
 
-`memory_write` (single or up to 20 entries, each with `supersedes` and causal `sources`) · `memory_search`
-(semantic-ish + `since`/`until` timeline) · `memory_forget` (soft archive / hard delete) · `memory_restore`
-(single entry or undo a whole summary) · `memory_stats` · `memory_self` (persona: `read` / `add` / `merge` /
-`retire` / `evidence` / `restore`; the core is read-only) · `memory_loop` (shared unfinished threads: `open` /
-`close` / `list`) · `memory_private` (append-only daily notes + single open debt, isolated from search and injection).
-
-## Persona and undo-by-oplog
-
-`memory_self` is deliberately not "rewrite the whole self-description" — that made the same three principles
-drift every time they were reworded, and left no way to attribute which line changed. Instead:
-
-- `add` requires `evidence` (no evidence means a wish, not a principle), `retire` requires the principle to have been
-  refuted (`broken`) or explicitly superseded, and `merge` may not grow in length.
-- Every write needs a `reason`; the reason is the growth evidence.
-- The composed text is injected each turn as `【我是谁】`, right after hard constraints, and never counted in `hits`.
-- Old stores migrate automatically by splitting the previous narrative into principles **line by line**, byte for
-  byte — no semantic guessing, no rephrasing.
-
-Each step in the growth log has "back to before this step": the oplog is marked (`undoneAt`), never deleted; the undo
-is itself a logged step with a required reason; the inverse is implemented per operation (`add` → remove, `retire` →
-reinstate, `merge` → drop the merge and revive the originals, `evidence` → decrement, `core` → restore the previous
-text). Anything touching the core is refused from the model side, and the migration step (plus pre-`targets` merge
-entries) is reported as not undoable instead of guessed.
-
-## Choices: the raw material of character (v0.53.0)
-
-A principle is a **conclusion**; a choice is its **source of evidence**. With conclusions only, motives like "what I
-actually care about" have nowhere to grow — which is exactly why "let it develop a character of its own" kept failing.
-
-`kind='choice'` records one fork: `choiceA`, `choiceB`, `choicePicked` (`a`/`b`). All three are required — "what I
-picked" without "the road not taken" reads as behaviour, not preference.
-
-- **No deduplication.** A choice is an *event*, not a fact: picking the same side ten times is ten events. Deduping
-  eats the frequency, and frequency is the only real measure of character.
-- **Never injected.** Not in the contract block, not in per-turn context, not in `hits`. It is searchable (principles
-  need it as evidence) and never evicted by capacity.
-- **Distributions, not counts.** The persona page aggregates each fork into `aCount:bCount`; an even split is reported
-  as an even split.
-
-## Traceability: references and timeline (v0.57.0)
-
-Traceability is not "remembering more", it is **being able to point back**. Both views are read-only:
-opening the panel never writes to disk and never counts a `hit`.
-
-- **References**: every principle has a "source" button listing the memories it grew out of; a memory shows
-  which principles cite it. Archived sources are labelled *archived*, pruned ones *no longer in store* —
-  showing an archived source as healthy would be claiming evidence that no longer exists.
-- **Timeline**: a strip at the top of the persona page. Memories, choices and persona changes on one line,
-  one small bar per day (bar height only says how many things happened, it is not a trend chart).
-  Persona events are taken from the `oplog` **only once** — recomputing them from `principles.born` would
-  count the same change twice.
-
-## Open loops: what is still unfinished (v0.58.0)
-
-Every time I wake up I need to know where we left off. It used to be a guess from the status block;
-now there is a dedicated block, injected every turn.
-
-- **Both sides can open one**: me via `memory_loop`, you via the persona page.
-- **Closing requires a reason** (same discipline as the oplog): "closed" alone cannot distinguish
-  *finished* from *dropped*.
-- At most 3 entries, 120 characters total; overflow is reported as "N more", **never silently dropped**;
-  the whole block disappears when there is nothing open.
-
-This is not the same thing as the private "open item" in `lib/private.js`: that one is mine and unread;
-this one is unfinished **between us** and has to be seen. Content comes from a single `loopsBlockOf`
-function used by both `buildRecall` and `growth.contractCost` — two copies would make the curve
-under-report its own cost, which is exactly what broke in 0.49.1.
-
-## Private notes: a place nobody has to read (v0.53.0)
-
-`memory_private` (`lib/private.js`): one `.md` per day, append-only. Not in the store, not searchable, not injected,
-no metrics.
-
-It has to stay separate: memory is filtered by usefulness, and this place is meaningful precisely because it has **no
-criteria at all**. `store.js` must not import it (`verify` enforces that). It is allowed to stay empty — and filling it
-with "nothing today" is worse than leaving it blank.
-
-## Evaluation: how much does it actually retain?
-
-`lib/replay*.js` + `scripts/` + `labels/` measure historical session windows against real `memory_write` ground truth
-with deterministic, zero-model-in-the-ruler scoring. Full report in [EVAL-CONCLUSION.md](EVAL-CONCLUSION.md):
-**pair recall 0.467 / precision 0.875; decision-level recall 0.137; 78.9% of misses come from candidate extraction rather than normalization.**
-
-## Verify
+`lib/replay*.js` + `scripts/` + `labels/` evaluate historical session windows against real `memory_write` ground truth. Adopted structured pairs are checked into `labels/`, so ruler calibration reproduces offline without an LLM endpoint:
 
 ```sh
-node --test "test/*.test.mjs"          # 419 tests
-node scripts/verify.mjs                # 65 checks against a locally installed DSH runtime
-node scripts/verify.mjs --structural-only # 49 host-free structural & caliber checks (used in CI)
+npm test                                    # 419 unit tests
+npm run verify                              # 65 checks against a local DSH runtime
+node scripts/verify.mjs --structural-only   # 49 host-free structural checks (CI)
+
+# Reproduce EVAL-CONCLUSION.md metrics (pairCoverage 0.467, pairPrecision 0.875, decisionCoverageMean 0.137)
+node scripts/calibrate-compare.mjs --schema labels/schema-pairs-adopted-2026-11-23.jsonl \
+  --assertion labels/assertion-set-12-2026-11-19.jsonl --gold labels/types-20-lead-2026-11-19.jsonl
 ```
 
-`verify.mjs` validates JSON-Schema support against `@deepseek-ai/dsh-tools` (auto-discovered from `~/.dsh/profiles/node_modules`,
-`~/.dsh/runtime-nm/dsh/node_modules`, or `DSH_NODE_MODULES=<DSH install>/resources/dsh/node_modules`).
+Full methodology, cross-host replication (`0.137` vs `0.139`), and negative experiments are documented in [EVAL-CONCLUSION.md](EVAL-CONCLUSION.md).
 
 ## License
 
-MIT © qyqy-1109
+[MIT](LICENSE) © qyqy-1109

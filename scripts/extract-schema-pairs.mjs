@@ -8,7 +8,7 @@
  *   $env:WB_API_KEY=...; node scripts/extract-schema-pairs.mjs \
  *     --pairs labels/assertion-set-12-2026-11-19.jsonl \
  *     --pairs labels/types-20-lead-2026-11-19.jsonl \
- *     --out labels/schema-pairs-2026-11-20.jsonl
+ *     --out labels/schema-pairs-adopted-2026-11-23.jsonl
  */
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
