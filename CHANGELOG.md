@@ -1,3 +1,15 @@
+## [0.81.0] - 2026-12-09
+
+### 收掉 DSH 自评指出的四处治理死锁 + 星图柔光收敛 + 全栈并发与思考模型深层收口
+
+- **打通状态槽位（`slot`）退租闭环**：此前 `memory_search`、`memory_forget` 与 `supersedes` 均不扫描 `state.slots`，导致槽位一旦创建就只进不出、每轮白交常驻字数。现已补齐：`memory_search(kinds=["slot"])` 可列出在岗槽位及 `id`；`memory_forget(slotId)` 软归档转存为保留 `slotOrigin` 的归档事实（`memory_restore` 可原样还原回 `slots`）；`memory_write(kind="fact"|"world", supersedes:[slotId])` 可一步将已结案定稿从每轮常驻槽位无损降级至按需检索层；详情面板同步支持在岗 `slot` 归档与彻底删除。
+- **休眠原理直接退役口**：生效满 21 天仍 `0 验 0 破`（`dormant: true`）的原理，现允许直接带理由调 `memory_self(action="retire")` 退役释放预算，不再逼模型先伪造一条 `broken` 反例。
+- **内化提案「已阅搁置（`dismiss`）」**：`memory_self` 新增 `action="dismiss"`（记入 `oplog`，支持 `restore` 回退，人格页流水补齐标签）；审视后判断暂不占原理位的提案搁置后进入静默期，除非后续样本再多攒至少 3 条，否则不再重复上榜催收。
+- **【人格内省提醒】跨会话、跨重启真闭嘴**：`lastNudgedSig` 持久化落盘进 `state.self`（提案按每 +3 档台阶算签名）——同一档张力全生命周期只提醒一次，新开会话、重启 DSH 或日常 +1 写入绝不再复读。
+- **私人独白（`private/`）与思考型模型截断修复**：定位并修复 DeepSeek Reasoner 等思考模型在 `maxTokens: 320` 下被思考预算耗尽并误扣 24h 冷却的静默断路——散场回味、LLM 摘要归纳与单条消融统一剥离 `<think>` 块并在 `max-tokens` 预算耗尽时自动翻倍重试一次；散场回味仅在 `res.ok === true` 时消耗 24h 冷却、加并发防重锁、支持宿主退出前 6s 补刷，并在 `policy` 第 10 条正式透出 `memory_private` 主动随想入口。
+- **全栈并发一致性与无头桥接收口**：`lib/bridge.js` + `adapters/` 提供零拷贝无头桥接（MCP stdio 常驻单实例延迟在文件锁内开库，Hook 跟踪全量写操作签名、独立会话总轮数并跨进程持久化 `pendingInjection` 使 `usedCount` 闭环生效）；`writeMany` 收进单一 `#mutate` 原子事务，所有写路径与人格/线索变更统一在 `#syncFromDisk` 后重取活跃引用并清理倒排缓存；消除 `cfg` 与 `store.cfg` 热调脑裂，只读工具与 HTTP 路由补齐跨进程 `sync()`，面板轮询签名覆盖正文编辑与松绑状态。
+- **星图呼吸「稳核舒晕」重校**：在片元着色器里把星核尺寸与光晕吐纳解耦——星核物理尺寸稳住不乱跳（消除频闪晃眼）且保留清透暖白神采（峰值 `~0.94`），外圈独立光晕 `haloScale` 随呼吸舒展收缩 `±20%`、明暗起伏约 `1.77x`（周期 `3.3s–5.6s`，整片 `5.4s`），既不刺眼糊团也不发灰暗淡。
+
 ## [0.80.1] - 2026-12-05
 
 ### 面板交互细节打磨 + 收掉 0.80.0 两条待办

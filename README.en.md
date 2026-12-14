@@ -13,7 +13,7 @@ Cross-session **memory + persona** layer for **DeepSeek Harness (DSH)**: governe
 
 ## Current Status
 
-- **Version 0.80.1** — 419 unit tests and 65 `verify` checks (49 host-free structural checks in CI) passing.
+- **Version 0.81.0** — 422 unit tests and 65 `verify` checks (49 host-free structural checks in CI) passing.
 - Panel UI chrome is bilingual (`zh`/`en`); stored memories stay in whatever language they were written in.
 
 ## Install
@@ -53,7 +53,7 @@ Restart DSH afterwards (profile bundle and manifest changes are outside HMR). Tw
 - `memory_search` — keyword + `since`/`until` timeline search.
 - `memory_forget` / `memory_restore` — soft archive / hard delete, single-item restore, or full summary rollback.
 - `memory_stats` — layer counts, contract block budgets, and falsifiable growth metrics.
-- `memory_self` — persona ledger (`read` / `add` / `merge` / `retire` / `evidence` / `restore`); `core` is strictly read-only to the model and every mutation requires a `reason`.
+- `memory_self` — persona ledger (`read` / `add` / `merge` / `retire` / `evidence` / `dismiss` / `restore`); `core` is strictly read-only to the model and every mutation requires a `reason`.
 - `memory_loop` — shared unfinished threads between user and agent (`open` / `close` / `list`, ≤3 items / 120 chars, closing requires a reason).
 - `memory_private` — append-only daily `.md` notes + single-slot open debt (`open.json`), structurally isolated from `store.js`, search, injection, and metrics.
 
@@ -90,7 +90,7 @@ A static ledger stalls if every `kind='choice'` stays an isolated `1:0` singleto
 `lib/replay*.js` + `scripts/` + `labels/` evaluate historical session windows against real `memory_write` ground truth. Adopted structured pairs are checked into `labels/`, so ruler calibration reproduces offline without an LLM endpoint:
 
 ```sh
-npm test                                    # 419 unit tests
+npm test                                    # 422 unit tests
 npm run verify                              # 65 checks against a local DSH runtime
 node scripts/verify.mjs --structural-only   # 49 host-free structural checks (CI)
 

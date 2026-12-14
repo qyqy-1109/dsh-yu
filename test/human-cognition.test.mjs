@@ -934,11 +934,13 @@ test('人格生长发动机：近义与双向张力聚轴、自省踩坑升格�
     assert.match(firstTurnInjected, /【人格内省提醒】/, '会话首轮存在未消化内化张力时应轻推一次');
     assert.equal(secondTurnInjected.includes('【人格内省提醒】'), false, '同一会话无新写入时绝不每轮重复刷屏');
 
-    // 切换到新会话触发散场独处回味
-    await preStep({ step: 1, agent: { session: { id: 'deep-b' } } }, async () => ({
+    // 切换到新会话触发散场独处回味，且新会话首轮不许拿已提醒过的同一批张力再次复读
+    const deepBRes = await preStep({ step: 1, agent: { session: { id: 'deep-b' } } }, async () => ({
       kind: 'continue',
       messages: [{ role: 'user', content: [{ type: 'text', text: '新话题开始' }] }],
     }));
+    const deepBInjected = deepBRes.messages.at(-1)?.content?.[0]?.text ?? '';
+    assert.equal(deepBInjected.includes('【人格内省提醒】'), false, '跨会话首轮也不许拿同一批旧张力反复刷屏');
     await new Promise((resolve) => setTimeout(resolve, 80));
     assert.ok(capturedReflectReq !== null, '切新会话时应触发散场回味');
     assert.match(String(capturedReflectReq.system), /定同步指标先问物理条件成不成立/, '散场回味必须带入当前【我是谁】自我认知');
@@ -950,5 +952,400 @@ test('人格生长发动机：近义与双向张力聚轴、自省踩坑升格�
   } finally {
     await host.dispose();
     await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 60 });
+  }
+});
+
+test('0.81.0 治理出口闭环：slot 可查可退租可恢复、休眠原理可直接退役、提案可搁置且跨重启闭嘴', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'loom-exit-'));
+  const file = join(dir, 'store.json');
+  const host1 = makeHostCtx();
+  try {
+    apply(host1.ctx, { storePath: file, autoCapture: false, offStageReflection: false });
+    const memWrite = host1.tools.find((t) => t.name === 'memory_write');
+    const memSearch = host1.tools.find((t) => t.name === 'memory_search');
+    const memForget = host1.tools.find((t) => t.name === 'memory_forget');
+    const memRestore = host1.tools.find((t) => t.name === 'memory_restore');
+    const memSelf = host1.tools.find((t) => t.name === 'memory_self');
+    const preStep1 = host1.listeners.find((l) => l.event === 'agent/pre-step').handler;
+
+    // ① slot 全链路：可检索拿 id → 用 fact+supersedes 无损降级退租 → forget 软归档与 restore 原样恢复
+    const s1 = await memWrite.execute({ kind: 'slot', entity: '方舟面试', attr: '口播稿', text: '3分钟770字定稿' });
+    const s2 = await memWrite.execute({ kind: 'slot', entity: 'shuttle', attr: '阶段', text: 'P2 真流量跑通' });
+    const listedSlots = await memSearch.execute({ query: '', kinds: ['slot'] });
+    assert.equal(listedSlots.results.length, 2, 'memory_search(kinds=["slot"]) 应列出全部活跃槽位及 id');
+
+    const demoted = await memWrite.execute({
+      kind: 'fact',
+      subject: '方舟面试',
+      text: '方舟面试自我介绍口播稿为3分钟770字定稿',
+      supersedes: [s1.id],
+    });
+    assert.equal(demoted.status, 'created');
+    assert.deepEqual(demoted.archived, [s1.id], 'fact 带 supersedes:[slotId] 应直接把槽位归档退租');
+    assert.equal((await memSearch.execute({ query: '', kinds: ['slot'] })).results.length, 1);
+
+    const forgotSlot = await memForget.execute({ id: s2.id, reason: '项目暂告段落' });
+    assert.equal(forgotSlot.found, true, 'memory_forget 必须能归档 slot');
+    assert.equal((await memSearch.execute({ query: '', kinds: ['slot'] })).results.length, 0);
+
+    const restoredSlot = await memRestore.execute({ id: s2.id });
+    assert.equal(restoredSlot.restored, 1, '软归档的槽位应能经 memory_restore 原样回到 slots');
+    assert.equal((await memSearch.execute({ query: '', kinds: ['slot'] })).results.length, 1);
+
+    // ② 休眠原理退役口：未满 21 天零验破拒退，满 21 天零验破（重启后）直接放行
+    const ev = await memWrite.execute({ kind: 'world', subject: 'yu', text: '测试休眠退役前置证据' });
+    await memSelf.execute({ action: 'add', text: '空头许愿式测试原理', reason: '立一条看休眠', evidence: [ev.id] });
+    const storeCheck = new MemoryStore({ storePath: file });
+    await storeCheck.open();
+    const pid = storeCheck.livePrinciples()[0].id;
+    const youngRetire = await memSelf.execute({ action: 'retire', id: pid, reason: '刚立就想退' });
+    assert.equal(youngRetire.ok, false, '未满 21 天且 0 验 0 破的原理不能随意退役');
+
+    // ③ 提案首次提醒 → 模拟 DSH 进程重启后保持闭嘴 + 满 21 天休眠退役 + 提案 dismiss/restore 闭环
+    for (let i = 1; i <= 4; i += 1) {
+      await memWrite.execute({
+        kind: 'choice',
+        text: `第 ${i} 次选极简`,
+        choiceA: '系统极简零配置',
+        choiceB: '开放配置开关',
+        choicePicked: 'a',
+        choiceAxis: '极简／可配',
+      });
+    }
+    const turn1 = await preStep1({ step: 1, agent: { session: { id: 's-1' } } }, async () => ({
+      kind: 'continue',
+      messages: [{ role: 'user', content: [{ type: 'text', text: '聊聊系统设计' }] }],
+    }));
+    assert.match(turn1.messages.at(-1)?.content?.[0]?.text ?? '', /【人格内省提醒】/, '首次浮现提案应提醒一次');
+
+    // 停掉旧进程，把那条零验破原理出生时间拨回 25 天前，再拉起全新 host 实例模拟重启
+    await host1.dispose();
+    await storeCheck.sync();
+    storeCheck.state.self.principles[0].born = Date.now() - 25 * 86_400_000;
+    await writeFile(file, await storeCheck.exportJson(), 'utf8');
+
+    const host2 = makeHostCtx();
+    try {
+      apply(host2.ctx, { storePath: file, autoCapture: false, offStageReflection: false });
+      const preStep2 = host2.listeners.find((l) => l.event === 'agent/pre-step').handler;
+      const memSelf2 = host2.tools.find((t) => t.name === 'memory_self');
+      const memWrite2 = host2.tools.find((t) => t.name === 'memory_write');
+
+      const afterRestart = await preStep2({ step: 1, agent: { session: { id: 's-after-restart' } } }, async () => ({
+        kind: 'continue',
+        messages: [{ role: 'user', content: [{ type: 'text', text: '重启后第一句话' }] }],
+      }));
+      assert.equal(
+        (afterRestart.messages.at(-1)?.content?.[0]?.text ?? '').includes('【人格内省提醒】'),
+        false,
+        '进程重启后面对已提醒过的同一批提案必须彻底闭嘴',
+      );
+
+      const dormantRetire = await memSelf2.execute({ action: 'retire', id: pid, reason: '满 21 天零验破，退下腾预算' });
+      assert.equal(dormantRetire.ok, true, '满 21 天仍 0 验 0 破的休眠原理应允许直接带理由退役');
+      assert.equal(dormantRetire.live, 0);
+
+      // 显式搁置提案 → read 不再上榜；再补 1 条（5/5）仍静默；再补到 +3（7/7）才重新唤醒；restore 可撤销搁置
+      const dis = await memSelf2.execute({ action: 'dismiss', proposal: '极简／可配', reason: '暂不占常驻原理位' });
+      assert.equal(dis.ok, true, 'dismiss 应成功搁置提案');
+      const readAfterDis = await memSelf2.execute({ action: 'read' });
+      assert.equal(readAfterDis.notes.some((n) => n.includes('内化提案（')), false, '搁置后不再作为待办上榜');
+      assert.ok(readAfterDis.notes.some((n) => n.includes('已搁置静默期')), 'read 应透明告知搁置数');
+
+      await memWrite2.execute({
+        kind: 'choice',
+        text: '第 5 次选极简',
+        choiceA: '系统极简零配置',
+        choiceB: '开放配置开关',
+        choicePicked: 'a',
+        choiceAxis: '极简／可配',
+      });
+      assert.equal(
+        (await memSelf2.execute({ action: 'read' })).notes.some((n) => n.includes('内化提案（')),
+        false,
+        '搁置后样本仅 +1 时继续保持静默',
+      );
+
+      // 用 restore 撤销这次 dismiss，提案重新可见
+      const check2 = new MemoryStore({ storePath: file });
+      await check2.open();
+      const dismissOpId = check2.state.self.oplog.find((op) => op.op === 'dismiss').id;
+      const undone = await memSelf2.execute({ action: 'restore', id: dismissOpId, reason: '重新审视这条偏好' });
+      assert.equal(undone.ok, true, 'restore 应支持撤销 dismiss 流水');
+      assert.equal(
+        (await memSelf2.execute({ action: 'read' })).notes.some((n) => n.includes('内化提案（')),
+        true,
+        '撤销搁置后提案恢复可见',
+      );
+    } finally {
+      await host2.dispose();
+    }
+  } finally {
+    await host1.dispose().catch(() => {});
+    await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 60 });
+  }
+});
+
+test('私人记事本防思考截断与冷却保护：policy 暴露 memory_private、空流自动翻倍重试、剥离 <think>、失败不吞 24h 冷却', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'loom-priv-reflect-'));
+  const file = join(dir, 'store.json');
+  const privDir = defaultPrivateDir({ storePath: file });
+  const budgets = [];
+  let mode = 'recover-on-retry';
+
+  const mockLlm = {
+    async listProviders() {
+      return ['deepseek-official'];
+    },
+    async listModels() {
+      return ['deepseek-reasoner'];
+    },
+    async prepareCall(config) {
+      budgets.push(config.maxTokens);
+      return { config };
+    },
+    async *stream(req) {
+      if (mode === 'always-starved') {
+        yield { type: 'finish', reason: { kind: 'max-tokens' } };
+        return;
+      }
+      if (mode === 'recover-on-retry' && (req.maxTokens ?? 0) <= 900) {
+        // 模拟首轮 900 token 被思考吃光（甚至混入半截未闭合 <think>）
+        yield { type: 'text-delta', text: '<think>先想一想刚才那段对话……' };
+        yield { type: 'finish', reason: { kind: 'max-tokens' } };
+        return;
+      }
+      yield {
+        type: 'text-delta',
+        text: '<think>思考完毕，只留一句真话</think>\n有些边界不必写进规则，自己心里有数就够了。',
+      };
+      yield { type: 'finish', reason: { kind: 'stop' } };
+    },
+  };
+
+  const host = makeHostCtx(mockLlm);
+  try {
+    apply(host.ctx, {
+      storePath: file,
+      autoCapture: false,
+      offStageMinTurns: 2,
+      offStageCooldownMs: 86_400_000,
+    });
+
+    const policySec = host.sections.find((s) => s.name === 'memory-loom:policy');
+    assert.ok(policySec && policySec.text.includes('memory_private'), 'system prompt 规矩必须告知 memory_private 私人记事本入口');
+
+    // ① 单测 runOffStageReflection：首轮 900 被思考吃光 → 自动扩到 1800 重试成功，且剥干净 <think>
+    const directRes = await runOffStageReflection({
+      llmService: mockLlm,
+      route: { provider: 'deepseek-official', model: 'deepseek-reasoner' },
+      exchanges: [
+        { user: '把槽位退租口补上', assistant: '已补齐检索与归档闭环' },
+        { user: '给她的私人本留点隐私', assistant: '只核元数据，不读一字正文' },
+      ],
+      privateDir: privDir,
+    });
+    assert.equal(directRes.ok, true);
+    assert.equal(directRes.action, 'noted');
+    assert.deepEqual(budgets, [900, 1800], '首轮思考截断后应以 2 倍预算（1800）重试一次');
+    const saved1 = await readNote({ dir: privDir, day: directRes.day });
+    assert.equal(saved1.text.includes('<think>'), false, '思考块严禁漏进私人笔记正文');
+    assert.match(saved1.text, /自己心里有数就够了/);
+
+    // ② 宿主 pre-step 冷却保护：截断失败（ok:false）不得误扣 24h 冷却，恢复后再次切会话仍能写进
+    const preStep = host.listeners.find((l) => l.event === 'agent/pre-step').handler;
+    for (let turn = 1; turn <= 2; turn += 1) {
+      await preStep({ step: 1, agent: { session: { id: 'chat-deep' } } }, async () => ({
+        kind: 'continue',
+        messages: [{ role: 'user', content: [{ type: 'text', text: `深聊第 ${turn} 轮` }] }],
+      }));
+    }
+
+    mode = 'always-starved';
+    await preStep({ step: 1, agent: { session: { id: 'chat-other-1' } } }, async () => ({
+      kind: 'continue',
+      messages: [{ role: 'user', content: [{ type: 'text', text: '临时切走但模型预算打满失败' }] }],
+    }));
+    await new Promise((resolve) => setTimeout(resolve, 60));
+
+    // 回到 chat-deep 再切到 chat-other-2：由于上次 ok:false 未烧掉 24h 冷却，恢复后应成功落笔
+    mode = 'recover-on-retry';
+    await preStep({ step: 1, agent: { session: { id: 'chat-deep' } } }, async () => ({
+      kind: 'continue',
+      messages: [{ role: 'user', content: [{ type: 'text', text: '深聊第 3 轮收尾' }] }],
+    }));
+    budgets.length = 0;
+    await preStep({ step: 1, agent: { session: { id: 'chat-other-2' } } }, async () => ({
+      kind: 'continue',
+      messages: [{ role: 'user', content: [{ type: 'text', text: '正式散场切新会话' }] }],
+    }));
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    assert.deepEqual(budgets, [900, 1800], '前次失败未烧掉 24h 冷却，恢复后切会话应正常触发并完成重试落笔');
+  } finally {
+    await host.dispose();
+    await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 60 });
+  }
+});
+
+test('深层机制收口：恢复后倒排查重、锁后防脱钩孤儿、tune 动态路由生效、只读自动 sync 与关窗散场回味', async () => {
+  const { dir, file, store, cleanup } = await makeTempStore();
+  try {
+    // ① restore / restoreSummary 后立即写入同句：即使此前 buildRecall 缓存了纯活跃倒排表，也必须精确命中查重
+    await store.write({ kind: 'fact', text: '共享词锚点：用户偏好深色界面' });
+    const target = await store.write({ kind: 'fact', text: '用户对深海海鲜严重过敏' });
+    await store.forget(target.id, { reason: 'panel' });
+    // 触发 #corpusOf(false)，此时 corpusPostings 里不含已归档的 target
+    store.buildRecall('深色界面');
+    await store.restore(target.id);
+    const dupAfterRestore = await store.write({ kind: 'fact', text: '用户对深海海鲜严重过敏' });
+    assert.equal(dupAfterRestore.status, 'deduped', '恢复归档条目后紧接着写同句，查重预筛不得漏检');
+    assert.equal(dupAfterRestore.id, target.id);
+
+    // ② writeMany 单事务原子性 + 外部改盘后 tidyProcessLogs / closeLoopEntry / addPrinciple 不落空在脱钩旧对象上
+    const batch = await store.writeMany([
+      { kind: 'fact', text: 'v0.10.0 新增：旧版过程记录一' },
+      { kind: 'fact', text: 'v0.10.1 修复：旧版过程记录二' },
+    ]);
+    assert.equal(batch.filter((r) => r.status === 'created').length, 2);
+    const loopRes = await store.openLoopEntry({ text: '核查跨进程落盘锁后同步', openedBy: 'user' });
+
+    // 模拟另一个进程往磁盘追加了一条新证据记忆
+    const externalDisk = JSON.parse(await readFile(file, 'utf8'));
+    const extEvidenceId = 'ext-ev-001';
+    externalDisk.memories.push({
+      ...externalDisk.memories[0],
+      id: extEvidenceId,
+      kind: 'world',
+      text: '跨进程刚落盘的外部实测证据',
+      status: 'active',
+      createdAt: Date.now() + 5,
+      updatedAt: Date.now() + 5,
+    });
+    await writeFile(file, `${JSON.stringify(externalDisk, null, 2)}   \n`, 'utf8');
+
+    // addPrinciple 必须在 #mutate 同步磁盘后再核验 evidence，不能拿未同步旧内存报错
+    const pAdded = await store.addPrinciple({
+      text: '写前先同步磁盘再校验引用',
+      reason: '防跨进程误判缺证据',
+      evidence: [extEvidenceId],
+    });
+    assert.equal(pAdded.ok, true);
+
+    // 再次模拟外部微调磁盘，验证 closeLoopEntry 与 tidyProcessLogs 真正写进新 state 而非脱钩孤儿
+    const disk2 = JSON.parse(await readFile(file, 'utf8'));
+    disk2.meta.touchSeq = 2;
+    await writeFile(file, `${JSON.stringify(disk2, null, 2)}     \n`, 'utf8');
+    await store.closeLoopEntry({ id: loopRes.loop.id, reason: '已在锁内重取引用' });
+    assert.equal(store.openLoops().length, 0, '磁盘重载后 closeLoopEntry 必须真正关掉新 state 里的话头');
+
+    const disk3 = JSON.parse(await readFile(file, 'utf8'));
+    disk3.meta.touchSeq = 3;
+    await writeFile(file, `${JSON.stringify(disk3, null, 2)}       \n`, 'utf8');
+    const tidied = await store.tidyProcessLogs({ apply: true });
+    assert.equal(tidied.archived, 2);
+    assert.equal(
+      store.active().some((r) => r.text.includes('旧版过程记录')),
+      false,
+      '磁盘重载后 tidyProcessLogs 必须真正把新 state 里的过程记录归档',
+    );
+  } finally {
+    await cleanup();
+  }
+
+  // ③ 宿主侧：tune 修改 summaryProvider/Model 立即贯通 summarizer；只读工具自动 sync 外部改盘；关窗退出补跑散场回味
+  const hostDir = await mkdtemp(join(tmpdir(), 'loom-host-sync-'));
+  const hostStoreFile = join(hostDir, 'store.json');
+  const seenProviders = [];
+  let reflectCount = 0;
+  const mockLlm = {
+    async listProviders() {
+      return ['auto-p'];
+    },
+    async listModels() {
+      return ['auto-m'];
+    },
+    async prepareCall(config) {
+      seenProviders.push(`${config.provider}/${config.model}`);
+      return { config };
+    },
+    async *stream(req) {
+      if (req.purpose === 'memory-loom-reflection') {
+        reflectCount += 1;
+        yield { type: 'text-delta', text: '关窗前把这段深聊的余音留在了私人本里。' };
+      } else {
+        yield { type: 'text-delta', text: '按面板新路由生成的摘要。' };
+      }
+      yield { type: 'finish', reason: { kind: 'stop' } };
+    },
+  };
+
+  const host = makeHostCtx(mockLlm);
+  const callHttp = async (method, path, body) => {
+    const route = host.routes[0];
+    const chunks = body === undefined ? [] : [Buffer.from(JSON.stringify(body), 'utf8')];
+    const req = {
+      method,
+      url: path,
+      async *[Symbol.asyncIterator]() {
+        for (const c of chunks) yield c;
+      },
+    };
+    let status = 200;
+    let raw = '';
+    const res = {
+      headersSent: false,
+      writeHead(code) {
+        status = code;
+        this.headersSent = true;
+      },
+      end(payload = '') {
+        raw = Buffer.isBuffer(payload) ? payload.toString('utf8') : String(payload);
+      },
+    };
+    await route.handler(req, res);
+    return { status, json: raw.length > 0 ? JSON.parse(raw) : null };
+  };
+
+  try {
+    apply(host.ctx, { storePath: hostStoreFile, offStageMinTurns: 2, offStageCooldownMs: 0 });
+    await callHttp('POST', '/memory-loom/api/tune', {
+      patch: { summaryProvider: 'tuned-provider', summaryModel: 'tuned-model' },
+    });
+    const trySum = await callHttp('POST', '/memory-loom/api/summarize', {
+      topic: '路由热更新',
+      points: ['要点一', '要点二'],
+    });
+    assert.equal(trySum.json.ok, true);
+    assert.ok(seenProviders.includes('tuned-provider/tuned-model'), '面板 tune 改完的 provider/model 必须真实传进 summarizer');
+    const stateAfterTune = await callHttp('GET', '/memory-loom/api/state');
+    assert.equal(stateAfterTune.json.summarize.provider, 'tuned-provider');
+    assert.equal(stateAfterTune.json.summarize.model, 'tuned-model');
+
+    // 外部 CLI 进程直接改写 store.json → 只读 memory_search / memory_stats 无需等下次写入即刻可见
+    const cliStore = new MemoryStore({ storePath: hostStoreFile });
+    await cliStore.open();
+    await cliStore.write({ kind: 'world', text: '外部命令行直接写入的新世界设定' });
+    const searchTool = host.tools.find((t) => t.name === 'memory_search');
+    const statsTool = host.tools.find((t) => t.name === 'memory_stats');
+    const statsNow = await statsTool.execute({});
+    assert.equal(statsNow.active, 1, 'memory_stats 应自动 sync 到外部进程刚写入的条目');
+    const searchNow = await searchTool.execute({ query: '外部命令行 新世界设定' });
+    assert.equal(searchNow.results.length, 1, 'memory_search 应自动 sync 到外部进程刚写入的条目');
+
+    // 深聊 2 轮后不切新会话，直接 dispose 关窗 → 应自动触发散场独处回味
+    const preStep = host.listeners.find((l) => l.event === 'agent/pre-step').handler;
+    for (let turn = 1; turn <= 2; turn += 1) {
+      await preStep({ step: 1, agent: { session: { id: 'closing-chat' } } }, async () => ({
+        kind: 'continue',
+        messages: [{ role: 'user', content: [{ type: 'text', text: `关窗前深聊第 ${turn} 句` }] }],
+      }));
+    }
+    await host.dispose();
+    assert.equal(reflectCount, 1, '深聊后直接退出宿主也应补跑散场回味');
+    const priv = await readNote({ dir: defaultPrivateDir({ storePath: hostStoreFile }) });
+    assert.match(priv.text, /关窗前把这段深聊的余音/);
+  } finally {
+    await host.dispose().catch(() => {});
+    await rm(hostDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 60 });
   }
 });

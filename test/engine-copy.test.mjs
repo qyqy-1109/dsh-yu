@@ -72,6 +72,7 @@ const ALLOWED_TO_DIFFER = ['index.js', 'private.js'];
  * - `verify.js`：DSH 会话日志落库取证比对工具，绑定 DSH 日志结构。
  */
 const HOST_OR_EVAL_ONLY = [
+  'bridge.js',
   'client.js',
   'replay-assertion.js',
   'replay-compare.js',

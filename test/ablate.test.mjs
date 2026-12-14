@@ -82,6 +82,47 @@ test('消融：没服务 / 没路由 / 没问句 / 两次都空，都必须抛�
 
   const bothEmpty = createAblator({ getLlm: () => fakeLlm(() => []), getRoute: route });
   await assert.rejects(() => bothEmpty.run({ question: '问', withInjection: '', withoutInjection: '' }), /两次生成都是空的/);
+
+  // 单侧（带注入块更长）被思考吃空且重试后仍空：必须抛错，绝不许返回 0 字 vs 有字的假 similarity=0 结论
+  const oneSideEmpty = createAblator({
+    getLlm: () =>
+      fakeLlm(
+        (text) => (text.includes('<memory-loom>') ? ['<think>光思考没吐正文'] : ['正常回答']),
+        { finish: { kind: 'max-tokens' } },
+      ),
+    getRoute: route,
+  });
+  await assert.rejects(
+    () => oneSideEmpty.run({ question: '问', withInjection: '<memory-loom>x</memory-loom>', withoutInjection: '' }),
+    /单侧生成返回空文本/,
+  );
+
+  // 单侧首轮 900 被思考截断，翻倍到 1800 后正常吐出并剥除 <think>
+  const recoverOneSide = {
+    async prepareCall(config) {
+      return { config };
+    },
+    async *stream(req) {
+      const prompt = req?.messages?.[0]?.content?.[0]?.text ?? '';
+      if (prompt.includes('<memory-loom>') && (req.maxTokens ?? 0) <= 900) {
+        yield { type: 'text-delta', text: '<think>长背景思考超预算' };
+        yield { type: 'finish', reason: { kind: 'max-tokens' } };
+        return;
+      }
+      yield {
+        type: 'text-delta',
+        text: prompt.includes('<memory-loom>') ? '<think>ok</think>按背景回答。' : '按常识回答。',
+      };
+      yield { type: 'finish', reason: { kind: 'stop' } };
+    },
+  };
+  const recovered = await createAblator({ getLlm: () => recoverOneSide, getRoute: route }).run({
+    question: '怎么选',
+    withInjection: '<memory-loom>背景</memory-loom>',
+    withoutInjection: '',
+  });
+  assert.equal(recovered.withMemory.text, '按背景回答。');
+  assert.equal(recovered.withoutMemory.text, '按常识回答。');
 });
 
 test('消融：模型中途报错时整次失败，不返回一段真一段假', async () => {

@@ -92,6 +92,30 @@ test('归纳：没有服务 / 没有路由 / 空文本 / 非正常终止，都�
     getConfig: () => ({ provider: 'p', model: 'm' }),
   });
   assert.equal(await okTruncated.summarize(payload), '正好说完。');
+
+  // 首轮被思考吃掉预算吐出半句话撞上 max-tokens → 自动翻倍预算重试并剥除 <think>
+  const retryBudgets = [];
+  const recoverLlm = {
+    async prepareCall(config) {
+      retryBudgets.push(config.maxTokens);
+      return { config };
+    },
+    async *stream(req) {
+      if ((req.maxTokens ?? 0) <= 800) {
+        yield { type: 'text-delta', text: '<think>先逐条核对……</think>帧率不足时自动' };
+        yield { type: 'finish', reason: { kind: 'max-tokens' } };
+        return;
+      }
+      yield { type: 'text-delta', text: '<think>收敛成一句</think>帧率低于 45fps 时自动降档并关闭光晕。' };
+      yield { type: 'finish', reason: { kind: 'stop' } };
+    },
+  };
+  const recovering = createSummarizer({
+    getLlm: () => recoverLlm,
+    getConfig: () => ({ provider: 'p', model: 'm', maxTokens: 800 }),
+  });
+  assert.equal(await recovering.summarize(payload), '帧率低于 45fps 时自动降档并关闭光晕。');
+  assert.deepEqual(retryBudgets, [800, 1600]);
 });
 
 test('归纳：超时会中断，不会挂住调用方', async () => {

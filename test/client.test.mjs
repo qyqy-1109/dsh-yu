@@ -1043,6 +1043,42 @@ test('呼吸光必须"看得见"：柔光尺寸要胀缩一成以上，透明度
   assert.ok(alphaRatio > 1.2, `柔光透明度变化应超过 20%，实测 ${((alphaRatio - 1) * 100).toFixed(1)}%`);
 });
 
+test('WebGL 星仪呼吸：星核清亮稳住不跳、独立光晕舒展吐纳、焦点主次分明', async () => {
+  const client = await loadClient();
+  const { seaStarFrame, seaOrbFrame } = client.__internals;
+  const times = Array.from({ length: 36 }, (_, i) => i * 200);
+
+  // 近景普通星（f=1.15）：底亮清透（~0.58）不发灰也不顶满，星核尺寸稳住（<10%），独立光晕 haloScale 明显舒展（>1.4x）
+  const nearFrames = times.map((time) => seaStarFrame({ f: 1.15, glow: true, breathMode: 'stars', time, phase: 0.7 }));
+  const rest = nearFrames[0].restAlpha;
+  const maxAlpha = Math.max(...nearFrames.map((r) => r.alpha));
+  const minAlpha = Math.min(...nearFrames.map((r) => r.alpha));
+  const maxSize = Math.max(...nearFrames.map((r) => r.starSize));
+  const minSize = Math.min(...nearFrames.map((r) => r.starSize));
+  const maxHalo = Math.max(...nearFrames.map((r) => r.haloScale));
+  const minHalo = Math.min(...nearFrames.map((r) => r.haloScale));
+  assert.ok(rest >= 0.52 && rest <= 0.62, `普通近景星底亮应清透不发灰也不过曝，实测 restAlpha=${rest}`);
+  assert.ok(maxAlpha < 0.82 && maxAlpha - rest > 0.12, `吸气正半周饱满抬升且不刺眼，实测 rest=${rest} max=${maxAlpha}`);
+  assert.ok(rest - minAlpha > 0.12, `呼气负半周明显回落，实测 rest=${rest} min=${minAlpha}`);
+  assert.ok(maxAlpha / minAlpha > 1.65 && maxAlpha / minAlpha < 1.9, `普通星明暗比应清晰可辨，实测 ${(maxAlpha / minAlpha).toFixed(2)}x`);
+  assert.ok(maxSize / minSize < 1.1, `星核物理尺寸稳住不乱跳，实测 ${(maxSize / minSize).toFixed(2)}x`);
+  assert.ok(maxHalo / minHalo > 1.45, `独立光晕半径应随呼吸明显舒展吐纳，实测 ${(maxHalo / minHalo).toFixed(2)}x`);
+
+  // 焦点星（本轮召回/悬停）呼吸幅度明显大于普通星；刚选中的星保持常亮锚定
+  const hotAlphas = times.map((time) => seaStarFrame({ f: 1.0, isFocus: true, glow: true, breathMode: 'focus', time, phase: 0.7 }).alpha);
+  assert.ok(Math.max(...hotAlphas) / Math.min(...hotAlphas) > 1.95, '焦点星应有更饱满的呼吸突出主次');
+  const seaAlphas = times.map((time) => seaStarFrame({ f: 0.9, glow: true, breathMode: 'sea', time }).alpha);
+  assert.ok(Math.max(...seaAlphas) / Math.min(...seaAlphas) > 1.35, '整片同步模式应保持清晰深呼吸');
+  const selectedAlphas = times.map((time) => seaStarFrame({ f: 0.9, isSelected: true, breathMode: 'stars', time, phase: 1.1 }).alpha);
+  assert.equal(Math.max(...selectedAlphas), Math.min(...selectedAlphas), '刚点选的星应常亮不闪');
+
+  // 星云泡囊：通透托底且温和起伏
+  const orbLow = seaOrbFrame({ radius: 150, depth: 700, focused: true, vis: 1, pulse: -1 });
+  const orbHigh = seaOrbFrame({ radius: 150, depth: 700, focused: true, vis: 1, pulse: 1 });
+  assert.ok(orbHigh.orbR > orbLow.orbR && orbHigh.orbR < orbLow.orbR * 1.12, '泡囊半径轻柔起伏');
+  assert.ok(orbHigh.alpha > orbLow.alpha * 1.2 && orbHigh.alpha <= 0.9, '泡囊透明度通透随动且不刺眼');
+});
+
 test('焦点模式：没命中的云与标签也要一起压暗', async () => {
   const client = await loadClient();
   const { clusterCloudPlan, paintLabels, pickLabelCandidates, projectAll, layoutSea, CAM_DEFAULT } = client.__internals;

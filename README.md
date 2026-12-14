@@ -13,7 +13,7 @@
 
 ## 现在是什么状态
 
-- 版本 **0.80.1**；419 测试 / `verify` 65 项（无宿主结构模式 49 项）全绿。
+- 版本 **0.81.0**；422 测试 / `verify` 65 项（无宿主结构模式 49 项）全绿。
 - 引擎（写路径治理、按输入召回、证伪式成长读数）与人格层（内核 / 原理 / 取舍聚轴与内省生长 / 私人记录 / 两页 UI）在同一个包里交付。
 - 评估线已跑通收口，结论见 [EVAL-CONCLUSION.md](EVAL-CONCLUSION.md)：
   **pair 覆盖 0.467 / 精度 0.875；决定级复现 0.137；漏检里 78.9% 是"网没抽出来"。**
@@ -38,10 +38,10 @@ dsh plugin --profile desktop add .
 |---|---|---|
 | `memory_write` | 单条或批量（≤20 条）写记忆 / 槽位 / 约束 / 取舍 | 强制走五步治理链；支持 `supersedes` 作废旧条目与 `sources` 因果溯源 |
 | `memory_search` | 关键词与时间窗（`since`/`until`）检索 | 零网络、零向量；取舍账本虽不注入但可检索作证据 |
-| `memory_forget` | 软归档或硬删除指定记忆 | 非合法原因自动收敛为 `other` 并原样留痕 |
-| `memory_restore` | 恢复归档条目，或整包回滚某次摘要压缩 | 恢复后按 `restoredAt` 重新起算死重宽限期 |
+| `memory_forget` | 软归档或硬删除指定记忆 / 状态槽位 | 非合法原因自动收敛为 `other` 并留痕；槽位软归档保留 `slotOrigin` 可无损恢复 |
+| `memory_restore` | 恢复归档条目 / 槽位，或整包回滚某次摘要压缩 | 恢复后按 `restoredAt` 重新起算死重宽限期 |
 | `memory_stats` | 读取各层计数、契约块预算水位与成长读数 | 与宿主注入及面板共用同一份计算函数 |
-| `memory_self` | 人格账本：`read` / `add` / `merge` / `retire` / `evidence` / `restore` | **内核对模型只读**；每步改动必填 `reason`；`add` 必挂证据 |
+| `memory_self` | 人格账本：`read` / `add` / `merge` / `retire` / `evidence` / `dismiss` / `restore` | **内核对模型只读**；每步必填 `reason`；休眠原理可直接 `retire`，提案可 `dismiss` 搁置 |
 | `memory_loop` | 跨会话未完线索：`open` / `close` / `list` | 最多 3 条共 120 字；关闭必填理由，区分"做完了"与"放弃了" |
 | `memory_private` | 按日追加私人笔记 + 单槽位未了欠账 | 与主库物理隔离：不进库、不进检索、不进注入、不出指标 |
 
@@ -172,7 +172,7 @@ node scripts/calibrate-types.mjs --types labels/types-20-lead-2026-11-19.jsonl
 ### 验证与日常命令
 
 ```bash
-npm test                                    # 419 项单元测试
+npm test                                    # 422 项单元测试
 npm run verify                              # 65 项结构、Schema 与真库只读体检
 node scripts/verify.mjs --structural-only   # 49 项无宿主结构与口径门禁（CI 使用）
 npm run growth                              # 输出当前真库成长曲线与人格内化信号读数

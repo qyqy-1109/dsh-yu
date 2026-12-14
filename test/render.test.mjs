@@ -426,6 +426,39 @@ test('详情：拿真形状的一行渲染，不能抛错（白屏就是这里�
   );
   assert.deepEqual(errors.map((error) => error.message), [], '详情渲染不许抛错');
   assert.notEqual(tree, null);
+
+  // 状态槽位详情也必须暴露「归档」与「彻底删除」按钮，与后端 slot 退租闭环对齐
+  const slotRow = {
+    ...memory,
+    id: 'slot-detail',
+    kind: 'slot',
+    kindLabel: '状态',
+    entity: 'yu',
+    attr: '阶段',
+    value: '收口',
+    slot: true,
+    sources: [],
+    derivedBy: 0,
+  };
+  const { tree: slotTree, errors: slotErrors } = renderRoot(
+    () =>
+      Detail({
+        memory: slotRow,
+        ordered: [slotRow],
+        halfLifeDays: 30,
+        onAction: () => {},
+        busy: false,
+        onTrace: () => {},
+        onAblate: undefined,
+      }),
+    hooks,
+  );
+  assert.deepEqual(slotErrors.map((e) => e.message), []);
+  const slotButtons = findAll(slotTree, (node) => node.type === 'button').map((node) =>
+    (node.props?.children ?? []).join(''),
+  );
+  assert.ok(slotButtons.includes('归档'), 'slot 详情必须提供软删归档退租入口');
+  assert.ok(slotButtons.includes('彻底删除'), 'slot 详情必须提供彻底删除入口');
 });
 
 test('侧栏入口：是宿主导航栏里的一项，图标随尺寸与选中态变化', async () => {
