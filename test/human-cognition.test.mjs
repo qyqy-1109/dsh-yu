@@ -4,11 +4,12 @@ import { mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promise
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { MemoryStore, buildContractBlocks, renderSelfForContract } from '../lib/store.js';
+import { MemoryStore, buildContractBlocks, renderSelfForContract, weightOf } from '../lib/store.js';
 import { analyzeGrowth, contractCost, growthCurve } from '../lib/growth.js';
 import { computeHealth } from '../lib/health.js';
-import { apply, appendDiagLine, renderInjection, runOffStageReflection } from '../lib/index.js';
-import { defaultPrivateDir, openLoop, closeLoop, readNote, statusLoop, wake } from '../lib/private.js';
+import { apply, appendDiagLine, describeElapsedGap, needsRecallContext, renderInjection, runOffStageReflection, stripHostBoilerplate } from '../lib/index.js';
+import { appendNote, defaultPrivateDir, openLoop, closeLoop, readNote, recentNotes, statusLoop, wake } from '../lib/private.js';
+import { classifyExplicit, classifyDecision, describeAge } from '../lib/text.js';
 
 const DAY = 86_400_000;
 
@@ -308,7 +309,7 @@ test('因果证据保护与反向摇晃：bornFrom/sources 豁免清理；底层
 
     const shakenRecall = store.buildRecall('');
     const narrativeBlock = shakenRecall.blocks.find((block) => block.name === 'narrative');
-    assert.match(narrativeBlock.text, /立论证据已变动，待重核/, '注入的自我块应如实反映证据动摇');
+    assert.match(narrativeBlock.text, /立论证据已变动，拿不准时先收着/, '注入的自我块应如实反映证据动摇');
     assert.equal(store.selfNarrative().text, '状态同步优先靠短轮询兜底', 'selfNarrative 纯文本投影不被尾注污染');
 
     // 第三步：模型用 memory_self 记一次 broken 反证 → 动摇标记解除，转入认知谦逊尾注
@@ -914,7 +915,7 @@ test('人格生长发动机：近义与双向张力聚轴、自省踩坑升格�
       await memSelf.execute({ action: 'evidence', id: pid, result: 'broken', note: `再次击穿 #${i + 1}` });
     }
     await store.sync();
-    assert.match(renderSelfForContract(store.state), /反例已超正例 4:3，待收窄重写或退役/, '反例反超正例时升级为重写/退役提示');
+    assert.match(renderSelfForContract(store.state), /这条屡次失手 4:3，当下先收着判断/, '反例反超正例时升级为温和的第一人称收着判断提示');
 
     // ④ pre-step 张力轻推（每会话仅首轮/新张力一次，不刷屏）+ 散场独处回味带入自我认知与模型自身发言
     const history = [];
@@ -1416,6 +1417,154 @@ test('过期约束退租闭环：空 query 列出全部在岗约束、已松绑�
     assert.match(rendered, /已归档/, 'render 文本应把归档状态直白标出来');
   } finally {
     await host.dispose().catch(() => {});
+    await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 60 });
+  }
+});
+
+test('三步拟人化升级闭环：真源缺陷修复、ACT-R 联想与情绪轻通道、共享黑话与独处回声', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'loom-humanlike-v3-'));
+  const file = join(dir, 'store.json');
+  const privDir = defaultPrivateDir({ storePath: file });
+  let capturedReflectMessages = null;
+  const mockLlm = {
+    async listProviders() {
+      return ['deepseek-official'];
+    },
+    async listModels() {
+      return ['deepseek-chat'];
+    },
+    async prepareCall(config) {
+      return { config };
+    },
+    async *stream(req) {
+      capturedReflectMessages = req.messages;
+      yield { type: 'text-delta', text: '昨晚还在纠结的事，今天突然顺了。' };
+      yield { type: 'finish', reason: { kind: 'stop' } };
+    },
+  };
+  const host = makeHostCtx(mockLlm);
+  try {
+    apply(host.ctx, { storePath: file, autoCapture: false, offStageCooldownMs: 0 });
+    const memWrite = host.tools.find((t) => t.name === 'memory_write');
+    const memSelf = host.tools.find((t) => t.name === 'memory_self');
+    const preStep = host.listeners.find((l) => l.event === 'agent/pre-step').handler;
+
+    // ① 一次性提醒不再焊死进永久 constraint，孤立指代改口不入库；describeAge 支持粗粒度月份
+    assert.equal(classifyExplicit('别忘了今晚不能喝咖啡').kind, 'fact', '带「今晚」的一次性提醒不该焊死进永久 constraint');
+    assert.equal(classifyExplicit('以后都不能用硬编码密码').kind, 'constraint', '带「以后都」的长期禁令仍入 constraint');
+    assert.equal(classifyDecision('换成左边那个'), null, '脱离上文的纯指代孤句不入长期库');
+    assert.equal(describeAge(Date.now() - 90 * DAY), '约 3 个月前');
+    assert.equal(describeElapsedGap(14 * DAY), '约 2 周');
+    assert.equal(needsRecallContext('好累啊想去喝一杯'), false, '短句切情绪话题时不硬拼上一轮技术尾巴');
+    assert.equal(needsRecallContext('那这个怎么改'), true, '指代追问仍借上一轮上下文');
+
+    // ② subject 进倒排索引 + 共享黑话 aliases 零向量接暗语 + validUntil 过期降权标注 + episode tone 质感
+    const subjItem = await memWrite.execute({
+      kind: 'world',
+      subject: '方舟星图',
+      aliases: ['那张网', '星仪'],
+      text: '底层渲染采用离屏双缓冲，切换缩放不闪烁',
+    });
+    assert.equal(subjItem.status, 'created');
+    const planExpired = await memWrite.execute({
+      kind: 'fact',
+      text: '下周三上午十点向技术总监做方案汇报',
+      validUntil: '2026-01-10',
+    });
+    const epWithTone = await memWrite.execute({
+      kind: 'episode',
+      text: '熬夜调通了三维星空的第一帧',
+      scene: '深夜桌面端',
+      tone: '通宵跑通后的痛快',
+      significance: 5,
+    });
+    assert.equal(epWithTone.status, 'created');
+
+    const store = new MemoryStore({ storePath: file });
+    await store.open();
+    // 搜 subject 名（正文里没出现「方舟星图」）也能精准命中
+    const bySubject = store.search('方舟星图怎么渲染');
+    assert.ok(bySubject.some((hit) => hit.id === subjItem.id), 'subject 纳入倒排索引后应可直接命中');
+    // 搜共享黑话「那张网」也能零向量命中「方舟星图」
+    const bySlang = store.search('那张网会不会闪烁');
+    assert.ok(bySlang.some((hit) => hit.id === subjItem.id), '双人共享黑话 aliases 应双向展开命中对应记忆');
+
+    // validUntil 过期后自动降权并附「已过期限待确认」标注，且 sleepDigest 只出只读提案
+    const expRecall = store.buildRecall('技术总监方案汇报', { now: Date.parse('2026-06-01T10:00:00Z') });
+    const expFacts = expRecall.blocks.find((b) => b.name === 'facts');
+    assert.match(expFacts.text, /原定 2026-01-10，已过期限待确认/);
+    assert.ok(store.sleepDigest(Date.parse('2026-06-01T10:00:00Z')).expiredForesights.some((x) => x.id === planExpired.id));
+
+    // episodes 块展示 tone 且合并单括号；slot 超过 7 天未更新自动提示更新于 N 天前
+    const slotRes = await memWrite.execute({ kind: 'slot', entity: '项目', attr: '进度', text: '联调中' });
+    await store.sync();
+    store.state.slots.find((s) => s.id === slotRes.id).updatedAt = Date.now() - 10 * DAY;
+    const contractNow = buildContractBlocks(store.state, store.cfg);
+    assert.match(contractNow.blocks.find((b) => b.name === 'slots').text, /更新于 10 天前/);
+    assert.match(contractNow.blocks.find((b) => b.name === 'episodes').text, /深夜桌面端 · 通宵跑通后的痛快/);
+
+    // ③ 情绪倾诉轻通道（Affect-Orthogonal）：budget===0 且用户疲惫倾诉时托住近况；纯寒暄仍 0 预算
+    const moodRecall = store.buildRecall('今天累死了，整个人一点干劲都没有，好烦啊');
+    assert.equal(moodRecall.gate.moodChannel, true, '情绪自述倾诉应开启熟人轻通道');
+    assert.ok(moodRecall.blocks.some((b) => b.name === 'mood-context'), '应托住近期生活/经历背景而非空手失忆');
+    const plainHi = store.buildRecall('明白了');
+    assert.equal(plainHi.gate.budget, 0, '3 字停用词拆成 2 字后，「明白了」不再穿透读闸门');
+    assert.equal(plainHi.blocks.some((b) => b.name === 'mood-context'), false);
+
+    // ④ 超过 48h 久别重逢仍真实展示别后时距（不再被 48h 误归零）+ 提醒块收进 </memory-loom> 内部可被彻底剥离
+    const rawState = JSON.parse(await readFile(file, 'utf8'));
+    rawState.recall = { last: { at: Date.now() - 14 * DAY, sessionId: 'old-session' }, count: 1 };
+    await writeFile(file, `${JSON.stringify(rawState, null, 2)}\n`, 'utf8');
+    const reunion = await preStep(
+      { agent: { session: { id: 'reunion-session' } }, step: 1, turn: 1, signal: { aborted: false } },
+      async () => ({ kind: 'continue', messages: [{ role: 'user', content: [{ type: 'text', text: '嗨，好久不见' }] }] }),
+    );
+    const reunionText = reunion.messages.at(-1).content[0].text;
+    assert.match(reunionText, /距上次对话：约 2 周/, '隔两周久别重逢必须真实感知时距，不再归零');
+    assert.equal(reunionText.includes('【上次散场前留下的余温】'), false, '超过 48h 不再强塞短时余温');
+    const stripped = stripHostBoilerplate(`${reunionText}\n\n【写入提醒】测试剥离\n真正的用户问题`);
+    assert.equal(stripped, '真正的用户问题', '整块记忆与提醒必须被 stripHostBoilerplate 彻底剥干净');
+
+    // ⑤ ACT-R 间隔效应：跨天多次想起比单次连刷权重更高
+    const nowTs = Date.now();
+    const spaced = weightOf({ createdAt: nowTs - 20 * DAY, recallTimestamps: [nowTs - 15 * DAY, nowTs - 7 * DAY, nowTs - 1 * DAY] }, nowTs);
+    const once = weightOf({ createdAt: nowTs - 20 * DAY, recallTimestamps: [nowTs - 1 * DAY] }, nowTs);
+    assert.ok(spaced > once, 'ACT-R 跨天间隔重温权重必须高于单次激活');
+
+    // ⑥ 悬而未决张力（2:2 摇摆）在 memory_self(read) 温和呈现 + 独处回味带昨日私记回声
+    for (let i = 0; i < 4; i += 1) {
+      await memWrite.execute({
+        kind: 'choice',
+        text: `第 ${i + 1} 次纠结节奏`,
+        choiceA: '直接摊牌说透',
+        choiceB: '留点余地慢慢聊',
+        choicePicked: i % 2 === 0 ? 'a' : 'b',
+        choiceAxis: '直白／留白',
+      });
+    }
+    const selfRead = await memSelf.execute({ action: 'read' });
+    assert.ok(
+      selfRead.notes.some((n) => n.includes('悬而未决的张力') && n.includes('留白') && n.includes('直白') && n.includes('2:2')),
+      '五五开摇摆取舍应作为悬而未决张力浮现',
+    );
+    assert.ok(selfRead.notes.some((n) => n.includes('隔夜消化提案')), '过期前瞻记忆应在 selfRead 里出只读隔夜消化提案');
+
+    await appendNote({ dir: privDir, day: '2026-12-13', text: '昨天发现自己对留白还是拿不准。', consumeChance: false });
+    const recent = await recentNotes({ dir: privDir, limit: 2 });
+    assert.equal(recent.length, 1);
+    const refl = await runOffStageReflection({
+      llmService: mockLlm,
+      route: { provider: 'deepseek-official', model: 'deepseek-chat' },
+      exchanges: [
+        { user: '今天聊聊留白和直白的分寸', assistant: '我觉得看对方当下累不累' },
+        { user: '确实，累的时候别硬讲道理', assistant: '嗯，先陪着再说事' },
+      ],
+      privateDir: privDir,
+    });
+    assert.equal(refl.ok, true);
+    assert.match(JSON.stringify(capturedReflectMessages), /昨天发现自己对留白还是拿不准/, '散场独处回味应带入昨日私记回声');
+  } finally {
+    await host.dispose();
     await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 60 });
   }
 });

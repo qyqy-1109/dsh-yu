@@ -86,6 +86,8 @@ test('无头桥接与 Antigravity 适配器：MCP stdio 写入 + Hook 按轮召�
     });
     assert.equal(writeRes.result.isError, false);
     assert.match(writeRes.result.content[0].text, /已写入记忆.*world/);
+    assert.equal(writeRes.result.content[0].text.includes('"status":"created"'), false, 'MCP 返回应以可读文本为主，不再追加整包裸 JSON 污染上下文');
+    assert.ok(typeof init.result.instructions === 'string' && init.result.instructions.includes('memory_write'), 'MCP initialize 应透传使用口径 instructions');
 
     // SessionStart 应返回合法的 Antigravity injectSteps 结构
     const startOut = await runHook('SessionStart', dir, { conversationId: 'conv-1' });
@@ -108,6 +110,18 @@ test('无头桥接与 Antigravity 适配器：MCP stdio 写入 + Hook 按轮召�
       lastUserInput: '帮我看看星图着色器的稳核舒晕参数',
     });
     assert.deepEqual(pre1Repeat, {}, '同一句用户消息的后续工具循环绝不重复注入');
+
+    // 跨轮用户连续说了相同的短句（invocationNum=1）：绝不能被同轮防重误杀
+    const repeatTurn = await runHook('PreInvocation', dir, {
+      conversationId: 'conv-1',
+      invocationNum: 1,
+      lastUserInput: '帮我看看星图着色器的稳核舒晕参数',
+    });
+    assert.match(
+      repeatTurn.injectSteps?.[0]?.systemMessage?.systemMessage ?? '',
+      /稳核舒晕方案/,
+      '新用户轮次（invocationNum=1）即使与上轮文本相同也不得被误吞',
+    );
 
     // 下一句短追问（指代前文）并复述锚词「稳核舒晕」：跨短命 Hook 进程既要召回，又要结案 usedCount
     const pre2 = await runHook('PreInvocation', dir, {
@@ -141,8 +155,9 @@ test('无头桥接与 Antigravity 适配器：MCP stdio 写入 + Hook 按轮召�
     assert.equal(sys3.includes('【上次散场前留下的余温】'), false, '老会话第 3 轮即使刚写过槽位也不得误判成新会话首轮');
 
     const turnState = JSON.parse(await readFile(join(dir, '.turn-state.json'), 'utf8'));
-    assert.equal(turnState.conversations['conv-1'].totalTurns, 3, '真实总轮数应独立累加至 3');
+    assert.equal(turnState.conversations['conv-1'].totalTurns, 4, '真实总轮数应独立累加至 4（含跨轮同句不误吞）');
     assert.equal(turnState.conversations['conv-1'].turnsSinceWrite, 1, 'slot 写入应被识别为有效写活跃并重置未写计数');
+    assert.ok(Array.isArray(turnState.conversations['conv-1'].primingQueue) && turnState.conversations['conv-1'].primingQueue.length >= 1, '跨短命 Hook 进程应持续传递会话 Priming 队列');
     const diskStore = JSON.parse(await readFile(join(dir, 'store.json'), 'utf8'));
     assert.ok((diskStore.memories[0].usedCount ?? 0) >= 1, '跨短命 Hook 进程的锚词命中应正常累加 usedCount');
   } finally {

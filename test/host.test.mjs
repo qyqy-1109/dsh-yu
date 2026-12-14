@@ -378,8 +378,9 @@ test('注入文本与用户原话抽取：跳过插件自己注入的消息', ()
     blocks: [{ name: 'facts', title: '【想起来的事】', text: '- 用户对花生过敏' }],
   });
   assert.ok(text.includes('<memory-loom>'));
+  assert.ok(text.includes('现在是 '));
   assert.ok(text.includes('【想起来的事】'));
-  assert.ok(text.includes('不要向用户汇报'));
+  assert.ok(text.includes('</memory-loom>'));
 });
 
 test('写入提醒：连续多轮没写入时才提醒，提醒后间隔拉长', () => {

@@ -14,10 +14,14 @@
 import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { appendDiagLine } from '../lib/index.js';
+import { spawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { appendDiagLine, runOffStageReflection } from '../lib/index.js';
 import { createHeadlessHost, extractInjectedText, resolveBridgePaths, withStoreLock } from '../lib/bridge.js';
-import { MemoryStore } from '../lib/store.js';
+import { MemoryStore, renderSelfForContract } from '../lib/store.js';
 import { statusLoop } from '../lib/private.js';
+
+const THIS_SCRIPT = fileURLToPath(import.meta.url);
 
 function parseCliArgs(argv) {
   const out = { event: null, storePath: undefined, dataDir: undefined };
@@ -77,12 +81,8 @@ async function handleSessionStart(paths) {
     const byKind = counts.byKind ?? {};
 
     const lines = [
-      `【yu 跨会话记忆已就绪】库路径：${paths.storePath}（与 DSH 库物理隔离）`,
-      `- 存量：活跃 ${counts.active}/${counts.capacity} 条（fact ${byKind.fact ?? 0} / world ${byKind.world ?? 0} / constraint ${counts.constraintsActive} / episode ${byKind.episode ?? 0} / self ${byKind.self ?? 0} / choice ${byKind.choice ?? 0}），槽位 ${counts.slots} 个，摘要 ${counts.summaries} 条，归档 ${counts.archived} 条。`,
+      `【yu 跨会话记忆已就绪】已连通跨会话记忆（活跃 ${counts.active} 条，未完话头 ${loops.open.length} 条）。`,
     ];
-    if (loops.block !== null && typeof loops.block?.text === 'string' && loops.block.text.length > 0) {
-      lines.push('', loops.block.text);
-    }
     if (debt.open !== null && debt.open !== undefined) {
       lines.push(`- 私人欠账：${debt.open.text}（已醒过 ${debt.open.wakes} 次未关）。`);
     }
@@ -117,6 +117,89 @@ async function readWriteActivity(storePath) {
   }
 }
 
+function readReflectEnv() {
+  const url = String(process.env.MEMORY_LOOM_LLM_URL ?? '').trim();
+  const model = String(process.env.MEMORY_LOOM_LLM_MODEL ?? '').trim();
+  const apiKey = String(process.env.MEMORY_LOOM_LLM_KEY ?? '').trim();
+  if (url.length === 0 || model.length === 0) return null;
+  return { url, model, apiKey };
+}
+
+/** 跨宿主轻量 OpenAI 兼容流包装（仅在显式配置了 MEMORY_LOOM_LLM_URL + MODEL 时由后台子进程调用）。 */
+function createEnvLlmService(envCfg) {
+  return {
+    async *stream({ messages, system, maxTokens, signal }) {
+      const endpoint = envCfg.url.endsWith('/chat/completions')
+        ? envCfg.url
+        : `${envCfg.url.replace(/\/+$/, '')}/chat/completions`;
+      const headers = new Headers({ 'Content-Type': 'application/json' });
+      if (envCfg.apiKey.length > 0) headers.set('Authorization', `Bearer ${envCfg.apiKey}`);
+      const payloadMessages = [];
+      if (typeof system === 'string' && system.length > 0) payloadMessages.push({ role: 'system', content: system });
+      for (const msg of messages ?? []) {
+        const text = Array.isArray(msg.content) ? msg.content.map((p) => p?.text ?? '').join('\n') : String(msg.content ?? '');
+        payloadMessages.push({ role: msg.role ?? 'user', content: text });
+      }
+      const response = await fetch(endpoint, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ model: envCfg.model, messages: payloadMessages, max_tokens: maxTokens ?? 900, temperature: 0.4 }),
+        signal,
+      });
+      if (!response.ok) {
+        yield { type: 'finish', reason: { kind: 'error', failure: { message: `HTTP ${response.status}` } } };
+        return;
+      }
+      const data = await response.json();
+      const text = String(data?.choices?.[0]?.message?.content ?? '');
+      if (text.length > 0) yield { type: 'text-delta', text };
+      const finishReason = data?.choices?.[0]?.finish_reason === 'length' ? 'max-tokens' : 'stop';
+      yield { type: 'finish', reason: { kind: finishReason } };
+    },
+  };
+}
+
+async function handleBackgroundReflect(paths, input) {
+  const envCfg = readReflectEnv();
+  if (envCfg === null) return '';
+  const prompts = Array.isArray(input.prompts) ? input.prompts : [];
+  if (prompts.length < 2) return '';
+  const store = new MemoryStore({ storePath: paths.storePath });
+  await store.open();
+  const personaText = renderSelfForContract(store.state) ?? '';
+  await runOffStageReflection({
+    llmService: createEnvLlmService(envCfg),
+    route: { provider: 'env', model: envCfg.model },
+    prompts,
+    personaText,
+    privateDir: paths.privateDir,
+  });
+  return '';
+}
+
+function maybeSpawnOffStageReflection(paths, turnState, prevActiveId, now) {
+  const envCfg = readReflectEnv();
+  if (envCfg === null || !prevActiveId) return;
+  const finished = turnState.conversations[prevActiveId];
+  if (!finished || finished.reflected === true) return;
+  if ((finished.totalTurns ?? 0) < 6 || !Array.isArray(finished.prompts) || finished.prompts.length < 2) return;
+  if (now - Number(turnState.lastReflectionAt ?? 0) < 86_400_000) return;
+
+  finished.reflected = true;
+  turnState.lastReflectionAt = now;
+  try {
+    const child = spawn(
+      process.execPath,
+      [THIS_SCRIPT, 'Reflect', '--store', paths.storePath, '--data-dir', paths.dataDir],
+      { detached: true, stdio: ['pipe', 'ignore', 'ignore'] },
+    );
+    child.stdin.end(JSON.stringify({ prompts: finished.prompts.slice(-10) }));
+    child.unref();
+  } catch {
+    /* 后台回味启动失败不影响主对话 */
+  }
+}
+
 async function handlePreInvocation(paths, input) {
   const prompt = String(input.lastUserInput ?? input.prompt ?? '').trim();
   if (prompt.length === 0) return '';
@@ -126,8 +209,16 @@ async function handlePreInvocation(paths, input) {
     const turnState = await loadTurnState(paths.turnStateFile);
     const prevConv = turnState.conversations[convId] ?? null;
 
-    // 同一轮用户消息后续的工具步循环（invocationNum > 1）：不再重复注入
-    if (prevConv !== null && prevConv.lastPrompt === prompt) {
+    // 同一轮用户消息后续的工具步循环（invocationNum > 1）：不再重复注入；
+    // 若跨轮用户再次说了相同的短句（如连续说「继续」「好的」），invocationNum === 1，正常放行。
+    const invNum = Number(input.invocationNum);
+    const sameRoundRepeat =
+      prevConv !== null &&
+      prevConv.lastPrompt === prompt &&
+      (Number.isFinite(invNum) && invNum > 0
+        ? invNum > 1
+        : Date.now() - Number(prevConv.at ?? 0) < 30_000);
+    if (sameRoundRepeat) {
       return '';
     }
 
@@ -160,6 +251,7 @@ async function handlePreInvocation(paths, input) {
         priorTurnsSinceWrite,
         priorTotalTurns,
         priorPendingInjection: prevConv?.pendingInjection ?? null,
+        priorPrimingQueue: Array.isArray(prevConv?.primingQueue) ? prevConv.primingQueue : [],
       };
       const result = await host.preStep(payload, async () => ({ kind: 'continue', messages }));
       const injected = extractInjectedText(result);
@@ -168,6 +260,17 @@ async function handlePreInvocation(paths, input) {
       await host.dispose();
       const afterActivity = await readWriteActivity(paths.storePath);
 
+      const now = Date.now();
+      const prevActiveId = typeof turnState.activeConvId === 'string' && turnState.activeConvId !== convId ? turnState.activeConvId : null;
+      if (prevActiveId !== null) {
+        maybeSpawnOffStageReflection(paths, turnState, prevActiveId, now);
+      }
+
+      const prompts = Array.isArray(prevConv?.prompts) ? [...prevConv.prompts] : [];
+      prompts.push([...prompt].slice(0, 240).join(''));
+      if (prompts.length > 10) prompts.splice(0, prompts.length - 10);
+
+      turnState.activeConvId = convId;
       turnState.conversations[convId] = {
         lastPrompt: prompt,
         totalTurns: priorTotalTurns + 1,
@@ -175,7 +278,10 @@ async function handlePreInvocation(paths, input) {
         writeSig: afterActivity.sig,
         writeCount: afterActivity.legacyCount,
         pendingInjection: payload.outPendingInjection ?? null,
-        at: Date.now(),
+        primingQueue: Array.isArray(payload.outPrimingQueue) ? payload.outPrimingQueue : (prevConv?.primingQueue ?? []),
+        prompts,
+        reflected: prevConv?.reflected === true,
+        at: now,
       };
       await saveTurnState(paths.turnStateFile, turnState);
       return injected;
@@ -200,7 +306,9 @@ async function main() {
         ? await handleSessionStart(paths)
         : event === 'PreInvocation'
           ? await handlePreInvocation(paths, input)
-          : '';
+          : event === 'Reflect'
+            ? await handleBackgroundReflect(paths, input)
+            : '';
 
     if (typeof sysText === 'string' && sysText.trim().length > 0) {
       await appendDiagLine(logFile, `${new Date().toISOString()} [${event}] injected=${[...sysText].length}chars\n`).catch(() => {});

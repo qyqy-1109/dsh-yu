@@ -1,3 +1,25 @@
+## [0.82.0] - 2026-12-14
+
+### 三步拟人化升级：真源缺陷止血 + ACT-R 联想呼吸感 + 人格肌理与共享默契
+
+- **修齐六处直接破功的真源缺陷**：
+  - 解耦别后时距 `elapsedMs` 与 48 小时余温窗（隔两周久别重逢或同会话隔夜续聊 ≥2h 不再归零），补齐「约 N 周 / 约 N 个月」与本地时段体感（凌晨/清晨/上午/…/深夜）。
+  - 将 `subject` 与 `episode.scene` 纳入 `#corpusOf` 倒排索引（不动 0.72 查重口径）；清理 `rank.js` 里 7 个永远命不中的 3 字死停用词并补齐「今晚/明晚/昨晚」；对跨词虚词首尾二元组在 `coverageScore` 降权至 `0.25×`。
+  - 自动压缩与 `POST /api/summarize` 统一复用 `summaryPayload(id)`（完整原文 + 时间正序 + 种类标签），彻底修掉此前喂给 LLM 的 46 字二次截断残片；`pluginDefaults.summaryMaxTokens` 对齐升至 `800`，摘要 Prompt 保留演进脉络、态度与“为什么重要”；取消 `summary` 块无条件硬塞最新一条串场。
+  - 将 `【写入提醒】` 与 `【人格内省提醒】` 收进 `</memory-loom>` 内部尾注并同步补齐 `stripHostBoilerplate` 剥离；一次性时间窗提醒（如「别忘了今晚不能喝咖啡」）不再焊死进永久 `constraint`，脱离上文的纯指代孤句不再误入长期库。
+  - 瘦身 `<memory-loom>` 头部（稳态纪律归位至一次性 `policy`，去客服 SOP 与 UUID 写入回执）、`【我是谁】` 谦逊尾注改第一人称口吻、合并 `episodes` 单括号、超过 7 天未更新的 `slot` 在 `buildContractBlocks` 附注 `更新于 N 天前`。
+  - 跨宿主适配器瘦身与修复：Antigravity Hook 去重结合 `invocationNum > 1`（不再误杀跨轮连说「继续/好的」）、瘦身 `SessionStart` 去掉路径与全表报表、跨短命进程持久化 `primingQueue`；MCP 返回值默认仅输出可读文本（不再追加整包裸 JSON），`initialize` 透传 `instructions`，`memory_loop` 渲染补带 `[id]`。
+- **零外部向量库的认知联想与呼吸感**：
+  - 引入 **ACT-R 风格间隔激活度**（6 小时折叠采样 `recallTimestamps[]`，幂律衰减和 + `usedCount` + 因果引用 + 情感/重要度护盾），过硬门槛后与覆盖度复合排序（仍严守三道锁不读 `state.self`）。
+  - 升级 `#findAssociativeNeighbor` 为 **1–2 跳轻量图扩散**（支持跨 `episode`）并释放独立联想位，不再被 `topK` 满仓掐死；新增会话近 3 轮工作记忆启动效应（Session Priming）并盘活 `row.contexts`；短句切换情绪话题时不硬拼上一轮技术尾巴。
+  - 严守 **Affect-Orthogonal（情感正交）** 原则，在 `gate.budget === 0` 且用户明显疲惫/情绪倾诉时开启低噪「熟人轻通道」托住近况；48h 首轮余温优先 `episode`/`fact`/`self` 降权纯工程 `world`。
+  - 元记忆模糊判据改看真实确认态 `lastConfirmedAt`（被动曝光不再瞬间摘帽，因果引用基石豁免误标）；新增可选前瞻保质期 `validUntil`（过期自动降权并附待确认提示）；活跃集 0 命中但高稀有词精准撞中归档时捞出最多 1 条「尘封旧印象」。
+- **灵魂厚度、独处连续性与共享默契**：
+  - 新增双人共享黑话/专属简称层 `sharedTerms`（`memory_write` 支持可选 `aliases` 自动绑定 `subject` 并挂 `sources` 溯源，经 `expandQueryTokens` 双向零向量接住暗语）。
+  - `episode` 移出自动碾压摘要压缩；`memory_write` 支持 `episode`/`self` 可选 ≤20 字定性质感注脚 `tone`（坚持不做 0–100 好感度数值）。
+  - `growth.internalizationSignal` 新增「悬而未决的张力（40%–60% 摇摆取舍）」展示；`store.sleepDigest()` 提供只读「隔夜消化提案」（扫出过期 `validUntil` 与超 14 天陈旧 `slot`，绝不自动改库），在 `memory_self(read)` 温和呈现。
+  - `private.js` 新增仅供独处内部只读的 `recentNotes()`（严守不进主库与注入）；放宽散场回味单轮片段并取首尾各半，散场回味与 `wake` 带入最近私记作「昨日回声」；Antigravity Hook 支持配置可选 `MEMORY_LOOM_LLM_URL` + `MEMORY_LOOM_LLM_MODEL` 后后台 detached 异步跑散场回味。
+
 ## [0.81.0] - 2026-12-09
 
 ### 收掉 DSH 自评指出的四处治理死锁 + 星图柔光收敛 + 全栈并发与思考模型深层收口

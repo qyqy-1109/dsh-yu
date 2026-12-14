@@ -17,9 +17,9 @@ import { createHeadlessHost, normalizeMcpToolSchema, resolveBridgePaths, withSto
 const SERVER_NAME = 'yu-memory';
 const SERVER_VERSION = (() => {
   try {
-    return createRequire(import.meta.url)('../package.json').version ?? '0.81.0';
+    return createRequire(import.meta.url)('../package.json').version ?? '0.82.0';
   } catch {
-    return '0.81.0';
+    return '0.82.0';
   }
 })();
 
@@ -77,8 +77,9 @@ function executeToolSerialized(name, args) {
         }
         return { result: value, rendered: text };
       });
-      const outText =
-        rendered.length > 0 ? `${rendered}\n\n${JSON.stringify(result)}` : JSON.stringify(result);
+      // 优先输出人类可读的 rendered 文本，避免把整包裸 JSON 字段倒进上下文破坏对话感；
+      // 各工具 render() 均已携带后续操作所需的 id。仅当无 render 时兜底 JSON。
+      const outText = rendered.length > 0 ? rendered : JSON.stringify(result);
       return { content: [{ type: 'text', text: outText }], isError: result?.ok === false };
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
@@ -113,6 +114,9 @@ function handleMessage(request) {
           protocolVersion: negotiated,
           capabilities: { tools: {} },
           serverInfo: { name: SERVER_NAME, version: SERVER_VERSION },
+          ...(typeof runtimeHost.policy === 'string' && runtimeHost.policy.length > 0
+            ? { instructions: runtimeHost.policy }
+            : {}),
         },
       });
     }
