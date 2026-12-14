@@ -1349,3 +1349,73 @@ test('深层机制收口：恢复后倒排查重、锁后防脱钩孤儿、tune 
     await rm(hostDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 60 });
   }
 });
+
+test('过期约束退租闭环：空 query 列出全部在岗约束、已松绑约束不混入检索、forget 归档立即释放常驻预算', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'loom-constraint-exit-'));
+  const file = join(dir, 'store.json');
+  const host = makeHostCtx();
+  try {
+    apply(host.ctx, { storePath: file });
+    const memWrite = host.tools.find((t) => t.name === 'memory_write');
+    const memSearch = host.tools.find((t) => t.name === 'memory_search');
+    const memForget = host.tools.find((t) => t.name === 'memory_forget');
+
+    // 写入 10 条约束，并把第一条用 supersedes 替换掉（变成 relaxedAt != null 的旧约束）
+    const oldSalary = await memWrite.execute({
+      kind: 'constraint',
+      text: '旧薪资口径报 15-18K，不许临场改。',
+    });
+    const newSalary = await memWrite.execute({
+      kind: 'constraint',
+      text: '新薪资口径报 18-22K，底线 15K。',
+      supersedes: [oldSalary.id],
+    });
+    const interview = await memWrite.execute({
+      kind: 'constraint',
+      text: '面试题超过 4 小时只交架构图，不交可运行成品。',
+    });
+    const extraIds = [];
+    for (let i = 1; i <= 7; i += 1) {
+      const r = await memWrite.execute({ kind: 'constraint', text: `测试在岗红线第 ${i} 条：保持单一真源。` });
+      assert.equal(r.status, 'created');
+      extraIds.push(r.id);
+    }
+
+    // ① 空 query + kinds=['constraint']：一次列出全部 9 条在岗约束（突破默认 8 条上限），且绝不含已松绑的 oldSalary
+    const listed = await memSearch.execute({ query: '', kinds: ['constraint'] });
+    assert.equal(listed.results.length, 9, '9 条在岗约束应一次全部列出，不该被默认 limit=8 截断');
+    assert.ok(
+      !listed.results.some((r) => r.id === oldSalary.id),
+      '已被 supersedes 松绑的旧约束不得出现在在岗约束列表中',
+    );
+    assert.ok(listed.results.some((r) => r.id === newSalary.id && r.score === 1));
+    assert.ok(listed.results.some((r) => r.id === interview.id && r.score === 1));
+
+    // ② 带关键词检索（即使默认 includeArchived=true）：已松绑旧约束也不得冒充在岗约束混入
+    const byWord = await memSearch.execute({ query: '薪资 口径', kinds: ['constraint'] });
+    assert.ok(byWord.results.some((r) => r.id === newSalary.id), '在岗新薪资口径应命中');
+    assert.ok(
+      !byWord.results.some((r) => r.id === oldSalary.id),
+      '已松绑旧约束即使 includeArchived=true 也不该混入检索',
+    );
+
+    // ③ 对过期阶段的两条约束调 memory_forget 退租 → 立刻从在岗列表消失，仅在带关键词检索时标为已归档
+    const f1 = await memForget.execute({ id: newSalary.id, reason: '求职阶段已结束' });
+    const f2 = await memForget.execute({ id: interview.id, reason: '求职阶段已结束' });
+    assert.equal(f1.found, true);
+    assert.equal(f2.found, true);
+
+    const listedAfter = await memSearch.execute({ query: '', kinds: ['constraint'] });
+    assert.equal(listedAfter.results.length, 7, '归档两条求职约束后，在岗列表应只剩 7 条');
+    assert.ok(!listedAfter.results.some((r) => r.id === newSalary.id || r.id === interview.id));
+
+    const archivedHit = await memSearch.execute({ query: '面试题 架构图', kinds: ['constraint'] });
+    assert.equal(archivedHit.results.length, 1);
+    assert.equal(archivedHit.results[0].archived, true, '手动归档的约束在追溯检索里应明确带 archived=true');
+    const rendered = memSearch.output.render({}, archivedHit)[0].text;
+    assert.match(rendered, /已归档/, 'render 文本应把归档状态直白标出来');
+  } finally {
+    await host.dispose().catch(() => {});
+    await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 60 });
+  }
+});

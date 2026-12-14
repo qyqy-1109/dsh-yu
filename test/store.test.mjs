@@ -33,6 +33,55 @@ test('日期解析：只认能确定的，认不出返回 null', () => {
   assert.equal(findEventDate('她喜欢猫', now), null);
 });
 
+test('日期解析：引用块不作断言，非 episode 不抽相对日词（ISO 与 M月D日 仍全 kind 有效）', async () => {
+  const now = new Date(2026, 11, 14, 12, 0, 0).getTime(); // 2026-12-14
+  // ① 剥离四类引用（含嵌套引用 「"昨天"」）：引用是「提到」，不是断言
+  assert.equal(findEventDate('说成「"昨天"」', now), null);
+  assert.equal(findEventDate('自省里提了"明天"两个字', now), null);
+  assert.equal(findEventDate('别再写“前天那套方案”', now), null);
+  assert.equal(findEventDate('引用了『2026-12-01 报错日志』', now), null);
+  // 引用之外的明确日期仍应抽出
+  assert.equal(findEventDate('2026-12-01 在真流量上跑通 P2，日志里写着"昨天失败"', now), '2026-12-01');
+
+  // ② allowRelative: false 时，相对日词一律返回 null，ISO 与 M月D日 保持有效
+  assert.equal(findEventDate('不许凭语感填昨天', now, { allowRelative: false }), null);
+  assert.equal(findEventDate('明天永远不会来的那种等待', now, { allowRelative: false }), null);
+  assert.equal(findEventDate('2026-12-01 在真流量上跑通 P2', now, { allowRelative: false }), '2026-12-01');
+  assert.equal(findEventDate('11月20日 面了辉达行', now, { allowRelative: false }), '2026-11-20');
+
+  // ③ 写入端集成：仅 kind === 'episode' 吃相对日词；self/world/fact/constraint 不吃相对日词，但吃明确日期
+  const { store, cleanup } = await makeStore();
+  try {
+    const rSelfQuote = await store.write({ kind: 'self', text: '把两天前的事说成「"昨天"」被指正' });
+    const rConstraintNeg = await store.write({ kind: 'constraint', text: '不许凭语感填昨天或今天' });
+    const rFactMetaphor = await store.write({ kind: 'fact', text: '明天永远不会来的那种等待' });
+    const rWorldIso = await store.write({ kind: 'world', text: '2026-12-01 在真流量上跑通 P2' });
+    const rFactMd = await store.write({ kind: 'fact', text: '11月20日 面了辉达行' });
+    const rEpisodeRel = await store.write({
+      kind: 'episode',
+      text: '今天把面板换成侧栏入口',
+      scene: '工作区调整',
+      significance: 3,
+    });
+    const rEpisodeQuote = await store.write({
+      kind: 'episode',
+      text: '复盘了把日期说成「"昨天"」那件事',
+      scene: '复盘',
+      significance: 2,
+    });
+
+    assert.equal(store.byId(rSelfQuote.id).eventDate, null, 'self 里的引用词绝不打日期');
+    assert.equal(store.byId(rConstraintNeg.id).eventDate, null, 'constraint 里的否定相对日词绝不打日期');
+    assert.equal(store.byId(rFactMetaphor.id).eventDate, null, 'fact 里的比喻相对日词绝不打日期');
+    assert.equal(store.byId(rWorldIso.id).eventDate, '2026-12-01', 'world 里的显式 ISO 日期保留');
+    assert.match(store.byId(rFactMd.id).eventDate ?? '', /^\d{4}-11-20$/, 'fact 里的显式 M月D日 保留');
+    assert.match(store.byId(rEpisodeRel.id).eventDate ?? '', /^\d{4}-\d{2}-\d{2}$/, 'episode 里的未引用相对日词仍生效');
+    assert.equal(store.byId(rEpisodeQuote.id).eventDate, null, 'episode 里仅在引用块中的相对日词也不误抽');
+  } finally {
+    await cleanup();
+  }
+});
+
 test('显式触发：记住/别忘了命中，约束口吻归 constraint', () => {
   assert.equal(classifyExplicit('记住：我对花生过敏').explicit, true);
   assert.equal(classifyExplicit('别忘了周三交报告').explicit, true);
