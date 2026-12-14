@@ -1455,6 +1455,7 @@ test('三步拟人化升级闭环：真源缺陷修复、ACT-R 联想与情绪�
     assert.equal(classifyDecision('换成左边那个'), null, '脱离上文的纯指代孤句不入长期库');
     assert.equal(describeAge(Date.now() - 90 * DAY), '约 3 个月前');
     assert.equal(describeElapsedGap(14 * DAY), '约 2 周');
+    assert.equal(describeElapsedGap(400 * DAY), '约 1 年', '别后时距超过一年该说年，不该说「约 13 个月」');
     assert.equal(needsRecallContext('好累啊想去喝一杯'), false, '短句切情绪话题时不硬拼上一轮技术尾巴');
     assert.equal(needsRecallContext('那这个怎么改'), true, '指代追问仍借上一轮上下文');
 
@@ -1566,5 +1567,90 @@ test('三步拟人化升级闭环：真源缺陷修复、ACT-R 联想与情绪�
   } finally {
     await host.dispose();
     await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 60 });
+  }
+});
+
+test('memory_private 渲染：status / open / close 都不该拼出 undefined 前缀', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'loom-priv-render-'));
+  const file = join(dir, 'store.json');
+  const host = makeHostCtx();
+  try {
+    apply(host.ctx, { storePath: file, autoCapture: false });
+    const priv = host.tools.find((tool) => tool.name === 'memory_private');
+    assert.ok(priv, 'memory_private 工具应已注册');
+    const render = (action, value) => priv.output.render({ action }, value)[0].text;
+
+    // 空账：status 以前返回 text:'' 却走「day：正文」模板，拼出 "undefined：\n（空）"
+    const idle = await priv.execute({ action: 'status' });
+    const idleText = render('status', idle);
+    assert.equal(idleText.includes('undefined'), false, `status 空账渲染漏出 undefined：${idleText}`);
+    assert.ok(idleText.includes('现在没有欠着的事'));
+
+    // 有账：status / open / close 都没有 day 字段，却带着 text 字段
+    const opened = await priv.execute({ action: 'open', text: '回去看那辆不存在的车' });
+    assert.equal(render('open', opened).includes('undefined'), false, 'open 渲染漏出 undefined');
+    assert.ok(render('open', opened).includes('回去看那辆不存在的车'));
+
+    const busy = await priv.execute({ action: 'status' });
+    const busyText = render('status', busy);
+    assert.equal(busyText.includes('undefined'), false, `status 有账渲染漏出 undefined：${busyText}`);
+    assert.ok(busyText.includes('回去看那辆不存在的车'));
+
+    const closed = await priv.execute({ action: 'close', reason: '不看了' });
+    assert.equal(render('close', closed).includes('undefined'), false, 'close 渲染漏出 undefined');
+    assert.ok(render('close', closed).includes('关掉了'));
+
+    // wake 空账时不再吐两条几乎一字不差的 note
+    const woke = await priv.execute({ action: 'wake' });
+    assert.ok(render('wake', woke).includes('手里没有欠着的事'));
+    assert.equal(woke.notes.some((note) => note.includes('没有欠账要结')), false, 'wake 空账不该复读第二条同义 note');
+  } finally {
+    await host.dispose();
+    await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 60 });
+  }
+});
+
+test('满仓独立联想位量纲：topK 已被直接命中填满时，显式 sources 因果邻居（score≈0.5）仍能顺藤摸瓜带出', async () => {
+  const { store, cleanup } = await makeTempStore({ recallTopK: 2 });
+  try {
+    const rootCause = await store.write({ kind: 'fact', text: '底层采用零拷贝环形缓冲区避免内存抖动' });
+    await store.write({
+      kind: 'fact',
+      text: '音频渲染管线开启实时重采样与防爆音限幅',
+      sources: [rootCause.id],
+    });
+    await store.write({
+      kind: 'fact',
+      text: '音频渲染管线支持多声道空间混音与增益校准',
+    });
+    const recall = store.buildRecall('音频渲染管线 限幅 空间混音 延迟');
+    const factsBlock = recall.blocks.find((b) => b.name === 'facts');
+    assert.ok(factsBlock !== undefined);
+    assert.ok(
+      factsBlock.ids.includes(rootCause.id),
+      '满仓时显式 sources 因果边邻居应走独立联想位带出，不再被过高的 1.2 门槛卡死',
+    );
+  } finally {
+    await cleanup();
+  }
+});
+
+test('面板快照带 recallHits 与 tone：衰减曲线别退化成按 hits 画', async () => {
+  const { store, cleanup } = await makeTempStore();
+  try {
+    const row = await store.write({
+      kind: 'episode',
+      text: '一起把放映机搭起来看那部片子',
+      scene: '第一次看视频',
+      tone: '克制但有点兴奋',
+      significance: 4,
+    });
+    const found = store.snapshot().memories.find((item) => item.id === row.id);
+    assert.ok(found !== undefined);
+    assert.equal(typeof found.recallHits, 'number', '快照漏了 recallHits，面板曲线只能退回按 hits 画');
+    assert.equal(found.tone, '克制但有点兴奋', '快照漏了 tone，面板的情感护盾就永远不生效');
+    assert.equal(typeof store.snapshot().memories[0].recallHits, 'number', '槽位行也要有同名字段，否则面板读出 undefined');
+  } finally {
+    await cleanup();
   }
 });

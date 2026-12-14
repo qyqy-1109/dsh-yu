@@ -78,7 +78,6 @@ async function handleSessionStart(paths) {
     const counts = store.counts();
     const loops = store.loopsView();
     const debt = await statusLoop({ dir: paths.privateDir });
-    const byKind = counts.byKind ?? {};
 
     const lines = [
       `【yu 跨会话记忆已就绪】已连通跨会话记忆（活跃 ${counts.active} 条，未完话头 ${loops.open.length} 条）。`,
@@ -164,9 +163,12 @@ async function handleBackgroundReflect(paths, input) {
   if (envCfg === null) return '';
   const prompts = Array.isArray(input.prompts) ? input.prompts : [];
   if (prompts.length < 2) return '';
-  const store = new MemoryStore({ storePath: paths.storePath });
-  await store.open();
-  const personaText = renderSelfForContract(store.state) ?? '';
+  // 开库本身会落盘（首次建库 / 迁移回写），要和宿主、MCP 一样进跨进程存储锁；LLM 调用放到锁外，别让锁等模型
+  const personaText = await withStoreLock(paths.lockFile, async () => {
+    const store = new MemoryStore({ storePath: paths.storePath });
+    await store.open();
+    return renderSelfForContract(store.state) ?? '';
+  });
   await runOffStageReflection({
     llmService: createEnvLlmService(envCfg),
     route: { provider: 'env', model: envCfg.model },
