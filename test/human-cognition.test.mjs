@@ -4,7 +4,8 @@ import { mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promise
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { MemoryStore, buildContractBlocks, renderSelfForContract, weightOf } from '../lib/store.js';
+import { MemoryStore, buildContractBlocks, loopsBlockOf, renderSelfForContract, weightOf } from '../lib/store.js';
+import { buildCorpus, coverageScore } from '../lib/rank.js';
 import { analyzeGrowth, contractCost, growthCurve } from '../lib/growth.js';
 import { computeHealth } from '../lib/health.js';
 import { apply, appendDiagLine, describeElapsedGap, needsRecallContext, renderInjection, runOffStageReflection, stripHostBoilerplate } from '../lib/index.js';
@@ -1652,5 +1653,222 @@ test('面板快照带 recallHits 与 tone：衰减曲线别退化成按 hits 画
     assert.equal(typeof store.snapshot().memories[0].recallHits, 'number', '槽位行也要有同名字段，否则面板读出 undefined');
   } finally {
     await cleanup();
+  }
+});
+
+test('0.83.0 会诊裁决与深层 Bug 回归：防跨项目串台 + 摘要直评 + 双轨久别 + 7天话头折叠 + 契约对齐', async () => {
+  const { dir, file, store, cleanup } = await makeTempStore({ recallTopK: 2, worldTopK: 2, compactAt: 0 });
+  try {
+    const now = Date.parse('2026-12-17T12:00:00Z');
+
+    // ① #normalizeShape 必须在 ...row 之后规范化 subject（脏空白与超长字符串不得盖回原值）
+    const dirtyRow = await store.write({ kind: 'fact', text: '旧识测试规范化主体的样本条目', subject: '合法主体' });
+    const rawJson = JSON.parse(await readFile(file, 'utf8'));
+    rawJson.memories.find((m) => m.id === dirtyRow.id).subject = '   ';
+    rawJson.memories.push({
+      id: 'mem-overlong-subj',
+      kind: 'fact',
+      text: '一条超长脏主体的历史记忆样本',
+      subject: `  ${'甲'.repeat(60)}  `,
+      createdAt: now - 2 * DAY,
+      updatedAt: now - 2 * DAY,
+      status: 'active',
+    });
+    await writeFile(file, `${JSON.stringify(rawJson, null, 2)}\n`, 'utf8');
+    const reopened = new MemoryStore({ storePath: file, recallTopK: 2, worldTopK: 2, compactAt: 0 });
+    await reopened.open();
+    assert.equal(reopened.byId(dirtyRow.id).subject, null, '纯空白 subject 重载后必须归为 null');
+    assert.equal(reopened.byId('mem-overlong-subj').subject, '甲'.repeat(40), '超长带空格 subject 必须 trim 并截断到 40 字');
+    assert.deepEqual(reopened.state.recall.sessions, {}, '老库无 recall.sessions 时应补空对象');
+
+    // ② 跨项目主体软降权 + coActivate 禁建跨项目边 + 读侧跳过老跨项目边 + 冻结共激活 2 跳扩散 + 满仓共激活不再强插 +1
+    const a1 = await reopened.write({
+      kind: 'world',
+      subject: 'old-acquaintance',
+      text: 'old-acquaintance 的语音交互采用本地流式转写引擎',
+    });
+    const b1 = await reopened.write({
+      kind: 'world',
+      subject: 'dsh-memory-loom',
+      text: '记忆引擎的本地流式转写方案支持断点续传',
+    });
+    const b2 = await reopened.write({
+      kind: 'world',
+      subject: 'dsh-memory-loom',
+      text: '记忆引擎的本地流式转写采用单文件 JSON 原子提交',
+    });
+    const bCrossRef = await reopened.write({
+      kind: 'world',
+      subject: 'dsh-memory-loom',
+      text: '本记忆插件的前身就是 old-acquaintance，沿用了四层模型',
+    });
+    const legacyNoSubj = await reopened.write({
+      kind: 'world',
+      text: '无主体老条目记录本地流式转写的基础参数',
+    });
+
+    const hits = reopened.search('old-acquaintance 的本地流式转写', { kinds: ['world'], threshold: 0.1, now });
+    const hitA = hits.find((h) => h.id === a1.id);
+    const hitB = hits.find((h) => h.id === b1.id);
+    const hitCross = hits.find((h) => h.id === bCrossRef.id);
+    const hitLegacy = hits.find((h) => h.id === legacyNoSubj.id);
+    assert.ok(hitA && hitLegacy, '目标主体与 subject=null 老条目应正常命中');
+    assert.ok(hitCross, '正文显式提及目标主体的跨项目条目不得被误杀');
+    if (hitB) {
+      assert.ok(hitA.score > hitB.score, '点名 old-acquaintance 时，另一主体且未提目标主体的候选必须被软降权排后');
+    }
+
+    // coActivate 禁止不同非空 subject 之间建边
+    await reopened.coRecall([a1.id, b1.id]);
+    assert.equal(
+      reopened.state.edges.some((e) => (e.a === a1.id && e.b === b1.id) || (e.a === b1.id && e.b === a1.id)),
+      false,
+      '不同非空 subject 之间绝不建共激活边',
+    );
+    // 就算老库已存在跨项目强边，读侧顺藤摸瓜也必须跳过
+    reopened.state.edges.push({ a: a1.id, b: b2.id, w: 4.0, at: now });
+    // 同项目 2 跳共激活链路：b1 --(coact)--> b2 --(coact)--> b3，冻结共激活 2 跳扩散，不捞 b3
+    const b3 = await reopened.write({
+      kind: 'world',
+      subject: 'dsh-memory-loom',
+      text: '星云渲染着色器的远景光晕衰减曲线配置',
+    });
+    reopened.state.edges.push({ a: b1.id, b: b2.id, w: 3.5, at: now });
+    reopened.state.edges.push({ a: b2.id, b: b3.id, w: 3.5, at: now });
+    const recNoCross = reopened.buildRecall('old-acquaintance 本地流式转写', { now });
+    assert.equal(
+      recNoCross.hits.some((h) => h.id === b2.id && h.associative === true),
+      false,
+      '读侧必须跳过老库遗留的跨项目共激活边',
+    );
+    const recNo2HopCoact = reopened.buildRecall('dsh-memory-loom 断点续传 原子提交', { now });
+    assert.equal(
+      recNo2HopCoact.hits.some((h) => h.id === b3.id && h.associative === true),
+      false,
+      '满仓时共激活边不得破限 +1 加塞，也不得做共激活 2 跳扩散',
+    );
+
+    // ③ associative / weak 命中绝不反向写入 row.contexts（斩断污染 primingBonus 的自激环）
+    await reopened.recordRecall({
+      query: '测试语境隔离',
+      sessionId: 'sess-alpha',
+      at: now,
+      gate: { list: ['火星', '火箭'] },
+      hits: [
+        { id: a1.id, score: 0.65, associative: false, weak: false },
+        { id: b1.id, score: 0.4, associative: true, weak: false },
+        { id: b2.id, score: 0.2, associative: false, weak: true },
+      ],
+      blocks: [],
+      size: { chars: 0, blocks: 0, entries: 0 },
+    });
+    assert.ok((reopened.byId(a1.id).contexts ?? []).length >= 1, '直接强命中应记入 contexts');
+    assert.equal((reopened.byId(b1.id).contexts ?? []).length, 0, 'associative 联想命中绝不污染 contexts');
+    assert.equal((reopened.byId(b2.id).contexts ?? []).length, 0, 'weak 弱相关命中绝不污染 contexts');
+    assert.equal(reopened.state.recall.sessions['sess-alpha'], now, 'recordRecall 应持久化各会话最后活跃时间');
+
+    // ④ coverageScore：全新 ASCII 项目名 OOV 阻尼 + 跨项目高频泛词 0.25x 降权，不再虚高打到 1.0
+    const docs = [];
+    for (let i = 0; i < 12; i += 1) {
+      docs.push({ id: `d${i}`, text: `插件 记忆 方案 模块${i} 实现细节` });
+    }
+    const corpus = buildCorpus(docs);
+    const oovScore = coverageScore(['novaproj', '插件', '方案'], ['插件', '方案', '模块0'], corpus);
+    assert.ok(oovScore < 0.7, `新项目 OOV 英文词 + 高频泛词不应打出虚高覆盖分（实际 ${oovScore}）`);
+
+    // ⑤ 摘要检索直评：即使有 8 条高分普通记忆，相关摘要也不再被 limit:6 挤掉
+    for (let i = 0; i < 8; i += 1) {
+      await reopened.write({
+        kind: 'fact',
+        text: `量子引力计算框架第 ${i} 号参数校准结论与基准数据`,
+      });
+    }
+    reopened.state.summaries.push({
+      id: 'sum-quantum',
+      source: 'compact',
+      topic: '量子引力计算框架',
+      text: '早期阶段已验证量子引力计算框架的数值稳定性与收敛边界',
+      memberIds: ['m1', 'm2', 'm3'],
+      memberCount: 3,
+      createdAt: now - 5 * DAY,
+    });
+    const recWithSummary = reopened.buildRecall('量子引力计算框架参数校准与数值稳定性', { now });
+    const sumBlock = recWithSummary.blocks.find((b) => b.name === 'summary');
+    assert.ok(sumBlock !== undefined && sumBlock.ids.includes('sum-quantum'), '相关摘要应直评命中，不被 6 条普通记忆挤出');
+
+    // ⑥ loopsBlockOf 7 天过期折叠 + 首条超预算永不返回 null + analyzeGrowth 透传 options.now 与契约逐字对齐
+    const loopsFixture = [
+      { id: 'lp-fresh', text: '下午确认旧识语音接口', openedAt: now - 2 * DAY, openedBy: 'model', closedAt: null },
+      { id: 'lp-old-1', text: '上个月随口提过的插件换肤', openedAt: now - 10 * DAY, openedBy: 'model', closedAt: null },
+      { id: 'lp-old-2', text: '另一条挂满两周没动的话头', openedAt: now - 14 * DAY, openedBy: 'model', closedAt: null },
+    ];
+    const folded = loopsBlockOf(loopsFixture, { loopStaleDays: 7 }, now);
+    assert.ok(folded !== null);
+    assert.match(folded.text, /旧识语音接口/, '< 7 天话头应正常展开');
+    assert.equal(folded.text.includes('插件换肤'), false, '>= 7 天陈旧话头正文应折叠收口');
+    assert.match(folded.text, /另有 2 条挂满 7 天未推进/, '陈旧话头应合并为一行复盘提示');
+
+    const overBudgetFirst = loopsBlockOf(
+      [{ id: 'lp-long', text: '这是一条非常长的话头远远超过了只有二十个字的预算测试线', openedAt: now - DAY, openedBy: 'model', closedAt: null }],
+      { loopBlockBudget: 20, loopStaleDays: 7 },
+      now,
+    );
+    assert.ok(overBudgetFirst !== null && /还有 1 条/.test(overBudgetFirst.text), '首条即超预算时也不许静默返回 null');
+
+    reopened.state.loops = loopsFixture;
+    const contractAtNow = buildContractBlocks(reopened.state, reopened.cfg, { now });
+    const growthAtNow = analyzeGrowth(reopened.state, { contract: reopened.cfg, now });
+    assert.equal(
+      growthAtNow.contract.blocks.find((b) => b.name === 'loops')?.text,
+      contractAtNow.blocks.find((b) => b.name === 'loops')?.text,
+      'analyzeGrowth 必须透传 options.now，确保契约读数与真实注入逐字一致',
+    );
+  } finally {
+    await cleanup();
+  }
+});
+
+test('双轨久别感知：并行会话活跃后回到 40 小时前老会话，单句自然提示且绝不双打卡', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'loom-dual-gap-'));
+  const file = join(dir, 'store.json');
+  const host = makeHostCtx();
+  try {
+    apply(host.ctx, { storePath: file, autoCapture: false });
+    const preStep = host.listeners.find((l) => l.event === 'agent/pre-step').handler;
+    const memWrite = host.tools.find((t) => t.name === 'memory_write');
+    await memWrite.execute({ kind: 'fact', text: '双轨会话久别测试用的锚点记忆条目' });
+
+    const now = Date.now();
+    const rawState = JSON.parse(await readFile(file, 'utf8'));
+    // 全局最近对话是 5 分钟前（来自另一个并行会话 sess-b），但 sess-a 已经 40 小时没续了
+    rawState.recall = {
+      last: { at: now - 5 * 60_000, sessionId: 'sess-b' },
+      count: 3,
+      sessions: {
+        'sess-a': now - 40 * 3_600_000,
+        'sess-b': now - 5 * 60_000,
+      },
+    };
+    await writeFile(file, `${JSON.stringify(rawState, null, 2)}\n`, 'utf8');
+
+    const res = await preStep(
+      { agent: { session: { id: 'sess-a' } }, step: 1, turn: 2, priorTotalTurns: 2, signal: { aborted: false } },
+      async () => ({ kind: 'continue', messages: [{ role: 'user', content: [{ type: 'text', text: '我们继续聊双轨会话久别测试' }] }] }),
+    );
+    const text = res.messages.at(-1).content[0].text;
+    assert.match(text, /回到这条隔了约 1 天没续的对话/, '回到隔了 40 小时的老会话应提示该会话自身的休眠时长');
+    assert.equal(text.includes('距上次对话：'), false, '绝不与全局久别双打卡');
+
+    // 直接测 renderInjection 的单句互斥约束
+    const rendered = renderInjection(
+      [{ title: '【想起来的事】', text: '- 测试' }],
+      now,
+      { elapsedMs: 3 * 3_600_000, sessionGapMs: 40 * 3_600_000 },
+    );
+    assert.match(rendered, /距上次对话：/);
+    assert.equal(rendered.includes('回到这条隔了'), false, 'elapsedMs 生效时只说一句全局久别，绝不双打卡');
+  } finally {
+    await host.dispose();
+    await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 60 });
   }
 });

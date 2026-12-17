@@ -119,7 +119,7 @@ const stubCtx = {
 };
 
 const host = await import(pathToFileURL(join(process.cwd(), 'lib', 'index.js')).href);
-host.apply(stubCtx, {});
+host.apply(stubCtx, { deferOpen: true });
 
 await check('host: 没有 default 导出（否则 loader 会丢掉 inject 声明）', () => {
   if (host.default !== undefined) throw new Error('module.default exists — loader takes `module.default || module` and drops `inject`');

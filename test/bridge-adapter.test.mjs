@@ -89,10 +89,16 @@ test('无头桥接与 Antigravity 适配器：MCP stdio 写入 + Hook 按轮召�
     assert.equal(writeRes.result.content[0].text.includes('"status":"created"'), false, 'MCP 返回应以可读文本为主，不再追加整包裸 JSON 污染上下文');
     assert.ok(typeof init.result.instructions === 'string' && init.result.instructions.includes('memory_write'), 'MCP initialize 应透传使用口径 instructions');
 
-    // SessionStart 应返回合法的 Antigravity injectSteps 结构
+    // SessionStart 应返回极简就绪提示（不再报活跃条数与官僚统计）
     const startOut = await runHook('SessionStart', dir, { conversationId: 'conv-1' });
     assert.ok(Array.isArray(startOut.injectSteps) && startOut.injectSteps.length === 1);
-    assert.match(startOut.injectSteps[0].systemMessage.systemMessage, /yu 跨会话记忆已就绪/);
+    const startText = startOut.injectSteps[0].systemMessage.systemMessage;
+    assert.match(startText, /yu 跨会话记忆已就绪/);
+    assert.equal(startText.includes('活跃'), false, 'SessionStart 不应再打印活跃条数统计');
+
+    // Reflect 后台替身路径已撤除，直接静默放行
+    const reflOut = await runHook('Reflect', dir, { prompts: ['a', 'b'] });
+    assert.deepEqual(reflOut, {}, 'Reflect 分支已撤除，应静默返回 {}');
 
     // PreInvocation 第 1 次调用（用户新消息）：命中刚通过 MCP 写入的记忆
     const pre1 = await runHook('PreInvocation', dir, {

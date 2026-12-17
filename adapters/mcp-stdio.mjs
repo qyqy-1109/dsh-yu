@@ -17,9 +17,9 @@ import { createHeadlessHost, normalizeMcpToolSchema, resolveBridgePaths, withSto
 const SERVER_NAME = 'yu-memory';
 const SERVER_VERSION = (() => {
   try {
-    return createRequire(import.meta.url)('../package.json').version ?? '0.82.0';
+    return createRequire(import.meta.url)('../package.json').version ?? '0.83.0';
   } catch {
-    return '0.82.0';
+    return '0.83.0';
   }
 })();
 

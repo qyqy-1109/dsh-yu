@@ -1,3 +1,19 @@
+## [0.83.0] - 2026-12-17
+
+### 多项目防串台、双轨久别感知、7 天陈旧话头折叠与七处深层缺陷收口
+
+- **四层防跨项目串台（零额外工具、向后兼容无 `subject` 老库）**：
+  - `lib/store.js` `#normalizeShape` 挪到 `...row` 之后规范化 `subject`，杜绝脏空白或超长字符串盖回原值；`search()` 在查询明确点名已有 `subject` 时，对归属另一非空 `subject` 且正文未提目标主体的候选施加 `0.65×` 软降权（老库 `subject: null` 与跨项目引用原文不受影响）。
+  - `lib/graph.js` `coActivate` 支持 `canLink` 过滤并在 `#applyCoRecall` 禁止不同非空 `subject` 之间建共激活边；`#findAssociativeNeighbor` 读侧同步跳过老库遗留跨项目共激活边，冻结共激活 2 跳扩散（2 跳仅保留显式 `source → source` 并补乘 `e2.w * 0.35`）；满仓 `+1` 独立联想位收敛至仅限 1 跳显式 `sources` 因果边（`score >= 0.35`），共激活边不再破限强插。
+  - `lib/rank.js` `coverageScore` 对库内高频泛词（`df >= 0.25 * N`）施加 `0.25×` 降权，并对全新英文/ASCII 项目名（`df === 0`）补入温和 OOV 分母阻尼，避免新话题塌缩成通用词后虚高打到 `1.0`。
+  - `#applyRecordRecall` 禁止 `associative` 与 `weak` 命中写入 `row.contexts`，斩断跨项目联想污染 `primingBonus` 与伪造迁移信号（`transferSignal`）的自激环；`pre-step` 切换至完全无词面交集的新话题时自动清空 `primingQueue`。
+- **多会话并行双轨久别感知 & 7 天未完话头折叠**：
+  - `state.recall` 新增 64 槽 LRU 持久表 `sessions: { [sessionId]: ts }`，`pre-step` 分别追踪全局距上次对话与本会话休眠时长；`renderInjection` 保证单句互斥输出（全局久别 ≥2h 或回到休眠 ≥6h 的老会话时提示「回到这条隔了…没续的对话」，绝不双打卡）；`sessionProgress` 与 `lastInjection` 改为真 LRU。
+  - `loopsBlockOf` 新增 `loopStaleDays`（默认 7 天）自动折叠：`< 7` 天话头照常展开，`>= 7` 天未推进话头折成一行复盘提示；同时修复首条超预算时静默返回 `null` 的边界缺口（至少保底「还有 N 条」），`growth.analyzeGrowth` 透传 `options.now` 确保与真实注入逐字一致。
+- **跨宿主与细节收口**：
+  - 撤除 `adapters/antigravity-hook.mjs` 里靠外部 env-LLM 替身写私记的 detached `Reflect` 子进程（私记归还给当场对话的主模型本体），并极简化 `SessionStart` 提示；`scripts/verify.mjs` 传入 `{ deferOpen: true }`，结构自检不再触碰真实用户库。
+  - 合并 0.82.0 之后的三处线上微修：`memory_private` 的 `status`/`open`/`close` 渲染彻底消除 `undefined：` 前缀并去重 `wake` 空账提示；面板 `Detail` 衰减曲线同步切换为 ACT-R 幂律公式与情感护盾，快照补齐 `recallHits` 与 `tone`；`buildRecall` 摘要检索改为直评，不再被前 6 条普通记忆挤出。
+
 ## [0.82.0] - 2026-12-14
 
 ### 三步拟人化升级：真源缺陷止血 + ACT-R 联想呼吸感 + 人格肌理与共享默契
