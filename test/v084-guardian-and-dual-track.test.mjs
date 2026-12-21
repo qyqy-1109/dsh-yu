@@ -357,3 +357,41 @@ test('0.84.4 回归：同专名并列按主角度+时效破平局、「为什么
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test('0.90.1 回归：点分版本号整体分词不撞碎数字、相对落差裁掉弱尾、记忆目录不泄盘符与孤立碎词', async () => {
+  const dir = await makeTempDir();
+  const storePath = join(dir, 'store.json');
+  try {
+    const store = new MemoryStore({ storePath, profile: 'workspace', compactAt: 0 });
+    await store.open();
+
+    // 1) 点分版本号 0.84.4 整体保留，绝不拆成裸数字 84 去撞无关条目
+    await store.write({ kind: 'world', subject: 'mago', scope: 'dsh-memory-loom', text: 'mago 有三套 lead 端口 84 映射配置' });
+    const v844 = await store.write({ kind: 'world', subject: 'dsh-memory-loom', scope: 'dsh-memory-loom', text: 'dsh-memory-loom 0.84.4 修复了同专名并列排序' });
+    const recVer = store.buildRecall('0.84.4 修了什么', { scope: 'dsh-memory-loom' });
+    const verWorld = recVer.blocks.find((b) => b.name === 'world');
+    assert.ok(verWorld && verWorld.ids.includes(v844.id), '0.84.4 应精准命中含 0.84.4 的条目');
+    assert.equal(verWorld.text.includes('lead'), false, '绝不可拆成裸数字 84 误撞 mago');
+
+    // 2) 【记忆目录】不把 Windows 盘符 C:\ 切进抽屉，也不产出孤立虚词碎抽屉（如「的移」「在有」）
+    await store.write({ kind: 'world', scope: 'dsh-memory-loom', text: '这台机器的用户目录是 C:\\Users\\Administrator，在有权限的移交里跑测试' });
+    const idx = store.buildMemoryIndex({ scope: 'dsh-memory-loom' });
+    assert.ok(idx && idx.text.includes('dsh-memory-loom(1)'), '应保留显式主语抽屉');
+    assert.equal(idx.text.includes('用户目录是 C'), false, '绝不可把 Windows 盘符 C:\\ 切进目录标题');
+    assert.equal(idx.text.includes('在有'), false, '绝不可把跨词虚字二元组塞进目录');
+    assert.equal(idx.text.includes('的移'), false, '绝不可把跨词虚字二元组塞进目录');
+
+    // 3) 榜首明显强命中时，相对落差剪枝裁掉仅沾 1 个单弱词的尾部噪音
+    const comp = new MemoryStore({ storePath, profile: 'companion', compactAt: 0 });
+    await comp.open();
+    await comp.write({ kind: 'episode', text: '去冰岛一起看了整晚极光', scene: '旅行', significance: 5 });
+    await comp.write({ kind: 'episode', text: '周末在阳台一起修好了胶片老相机', scene: '家里', significance: 4 });
+    const epPortrait = await comp.write({ kind: 'episode', text: '第一次给自己画自画像：蓝发鲸鱼娘头顶不锈钢盆，自画像很可爱', scene: '晚上', significance: 2 });
+    await comp.write({ kind: 'world', text: '三个岗位智能体调研结论：竞品侧重客户纯画像分析与外呼剧本' });
+    const recPortrait = comp.buildRecall('你画的自画像还记得吗');
+    assert.ok(recPortrait.blocks.some((b) => b.name === 'episodes-recall' && b.ids.includes(epPortrait.id)));
+    assert.equal(recPortrait.blocks.some((b) => b.name === 'world' && b.text.includes('三个岗位')), false, '相对落差应裁掉只沾「画像」一词的弱尾 world');
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});

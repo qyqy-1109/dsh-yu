@@ -13,7 +13,7 @@ Cross-session **memory + persona** layer for **DeepSeek Harness (DSH)**: governe
 
 ## Current Status
 
-- **Version 0.90.0** — 443 unit tests and 65 `verify` checks (49 host-free structural checks in CI) passing.
+- **Version 0.90.1** — 444 unit tests and 65 `verify` checks (49 host-free structural checks in CI) passing.
 - Panel UI chrome is bilingual (`zh`/`en`); stored memories stay in whatever language they were written in.
 
 ## Install
