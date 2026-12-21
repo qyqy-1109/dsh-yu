@@ -8,7 +8,8 @@ import { MemoryStore, EVICTABLE, PROFILES } from '../lib/store.js';
 import { withStoreLock } from '../lib/bridge.js';
 import { computeHealth, STATUS } from '../lib/health.js';
 import { openLoop, wake } from '../lib/private.js';
-import { extractWorkspaceScope } from '../lib/index.js';
+import { extractWorkspaceScope, stripHostBoilerplate } from '../lib/index.js';
+import { createHeadlessHost } from '../lib/bridge.js';
 
 async function makeTempDir(prefix = 'loom-v084-') {
   return mkdtemp(join(tmpdir(), prefix));
@@ -210,6 +211,51 @@ test('Phase 2-3 自净与真实健康告警：稀疏瘦身无损还原、超限�
     const reopened = new MemoryStore({ storePath, compactAt: 0 });
     await reopened.open();
     assert.equal(reopened.active()[0].archivedAt, null, '重开后 #normalizeShape 必须 100% 还原默认值');
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('0.84.2 回归：memory_search 0 命中兜底时间线含 summary 时，fallback.results 严守 output.schema（含 topic/members）', async () => {
+  const dir = await makeTempDir();
+  const storePath = join(dir, 'store.json');
+  try {
+    const store = new MemoryStore({ storePath, compactAt: 0 });
+    await store.open();
+    await store.write({ kind: 'fact', text: '平时喜欢喝手冲浅烘咖啡' });
+    await store.addSummary({ text: '关于手冲咖啡豆挑选的滚动摘要', sessionId: 's1' });
+    // 给摘要补上 topic / memberCount 模拟真实压缩摘要
+    store.state.summaries[0].topic = '咖啡';
+    store.state.summaries[0].memberCount = 6;
+    await store.write({ kind: 'fact', text: '周末喜欢去书店逛逛' });
+
+    const host = createHeadlessHost({ storePath });
+    try {
+      const searchTool = host.tools.find((t) => t.name === 'memory_search');
+      const res = await searchTool.execute({ query: '完全不存在的火星殖民计划编号9981' });
+      assert.equal(res.results.length, 0);
+      assert.ok(res.fallback && res.fallback.results.length >= 2, '0 命中必须触发 7 天时间线兜底');
+      const summaryHit = res.fallback.results.find((r) => r.kind === 'summary');
+      assert.ok(summaryHit, '兜底时间线应包含 summary 条目');
+      const allowedProps = Object.keys(searchTool.output.schema.properties.fallback.properties.results.items.properties);
+      for (const row of res.fallback.results) {
+        for (const key of Object.keys(row)) {
+          assert.ok(allowedProps.includes(key), `fallback.results item 出现未在 schema 声明的字段：${key}`);
+        }
+      }
+    } finally {
+      await host.dispose();
+    }
+
+    // 同时验证剥离 DSH 注入到 user 消息里的 <system-reminder> / <available_skills> 防止 200 词撑爆检索分母
+    const dirtyUserMsg =
+      '小鱼小鱼，给你调了一下记忆插件，感觉怎么样\n' +
+      '<system-reminder>\nThe following information describes your current session:\n<available_skills>\n- `adversarial-panel`: 200 words...\n</available_skills>\n</system-reminder>';
+    assert.equal(
+      stripHostBoilerplate(dirtyUserMsg),
+      '小鱼小鱼，给你调了一下记忆插件，感觉怎么样',
+      '必须整块剥离 <system-reminder>，绝不让 200 个宿主技能目录词撑爆检索分母',
+    );
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

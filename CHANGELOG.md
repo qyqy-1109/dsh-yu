@@ -1,3 +1,10 @@
+## [0.84.2] - 2026-12-21
+
+### 修复 DSH `<system-reminder>` 撑爆检索分母致 0 命中 + `memory_search` 兜底含摘要报 `invalid output`
+
+- `lib/index.js` `stripHostBoilerplate`：整块剥离 DSH 附着在 `user` 消息里的 `<system-reminder>` / `<available_skills>` / `<skill_content>` 宿主注入块，根治 200 个技能目录词把真实短句稀释到得分 <0.02 导致全员 0 命中（并误封情绪轻通道）的现网事故。
+- `lib/index.js` `memory_search`：`output.schema` 抽取共享 `searchItemSchema` 供 `results` 与 `fallback.results` 复用（单一真源），补齐 `fallback.results` 缺失的 `topic` 与 `members` 字段，彻底修复「0 命中走 7 天时间线兜底且前 N 条夹带 `summary` 时被 `additionalProperties: false` 拒掉」的现网 Bug（附回归单测锁死）。
+
 ## [0.84.1] - 2026-12-21
 
 ### 收回写入层历史占比假故障橙灯
