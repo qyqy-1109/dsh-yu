@@ -193,6 +193,16 @@ test('Phase 2-3 自净与真实健康告警：稀疏瘦身无损还原、超限�
     store.state.memories.push({ ...store.state.memories[0], id: 'extra-c3', text: '规则三' });
     const health = computeHealth(store);
     assert.equal(health.statuses.constraint, STATUS.DEGRADED, '活跃约束超过 constraintLimit 必须标 DEGRADED 不再静默绿灯');
+    assert.equal(health.statuses.write, STATUS.OK, '写入层正常写库时不该误亮降级橙灯');
+
+    // 模拟历史存量 world 占比 >70% + 历史终身低去重率：绝不能焊死永不熄灭的写入层降级橙灯
+    store.state.meta.writeCount = 900;
+    store.state.meta.dedupeCount = 1;
+    for (let i = 0; i < 45; i += 1) {
+      store.state.memories.push({ ...store.state.memories[0], id: `w-${i}`, kind: 'world', text: `世界条目 ${i}` });
+    }
+    const healthRich = computeHealth(store);
+    assert.equal(healthRich.statuses.write, STATUS.OK, '历史 world 占比与终身去重分母只作温和附注，不亮写入降级橙灯');
 
     // 稀疏紧凑序列化无损还原
     const rawDisk = await readFile(storePath, 'utf8');
