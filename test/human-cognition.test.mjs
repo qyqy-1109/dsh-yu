@@ -1505,13 +1505,15 @@ test('三步拟人化升级闭环：真源缺陷修复、ACT-R 联想与情绪�
     assert.match(contractNow.blocks.find((b) => b.name === 'slots').text, /更新于 10 天前/);
     assert.match(contractNow.blocks.find((b) => b.name === 'episodes').text, /深夜桌面端 · 通宵跑通后的痛快/);
 
-    // ③ 情绪倾诉轻通道（Affect-Orthogonal）：budget===0 且用户疲惫倾诉时托住近况；纯寒暄仍 0 预算
-    const moodRecall = store.buildRecall('今天累死了，整个人一点干劲都没有，好烦啊');
-    assert.equal(moodRecall.gate.moodChannel, true, '情绪自述倾诉应开启熟人轻通道');
-    assert.ok(moodRecall.blocks.some((b) => b.name === 'mood-context'), '应托住近期生活/经历背景而非空手失忆');
-    const plainHi = store.buildRecall('明白了');
+    // ③ 范式 B 陪伴底色：companion 模式常驻 2 条生活近况（【近况与余温】）与【记忆目录】，零情绪正则接住任何自然倾诉；纯寒暄不触发动态 BM25 检索
+    const compStore = new MemoryStore({ storePath: file, profile: 'companion' });
+    await compStore.open();
+    const moodRecall = compStore.buildRecall('今天累死了，整个人一点干劲都没有，好烦啊');
+    assert.ok(moodRecall.blocks.some((b) => b.name === 'warmth'), 'companion 常驻生活近况应托住自然倾诉而非空手失忆');
+    assert.ok(moodRecall.blocks.some((b) => b.name === 'memory-index'), '应附带极薄【记忆目录】提示按需检索');
+    const plainHi = compStore.buildRecall('明白了');
     assert.equal(plainHi.gate.budget, 0, '3 字停用词拆成 2 字后，「明白了」不再穿透读闸门');
-    assert.equal(plainHi.blocks.some((b) => b.name === 'mood-context'), false);
+    assert.equal(plainHi.size.entries, 0, '纯寒暄不触发动态语义检索');
 
     // ④ 超过 48h 久别重逢仍真实展示别后时距（不再被 48h 误归零）+ 提醒块收进 </memory-loom> 内部可被彻底剥离
     const rawState = JSON.parse(await readFile(file, 'utf8'));

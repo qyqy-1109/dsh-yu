@@ -177,7 +177,6 @@ async function handlePreInvocation(paths, input) {
         priorTurnsSinceWrite,
         priorTotalTurns,
         priorPendingInjection: prevConv?.pendingInjection ?? null,
-        priorPrimingQueue: Array.isArray(prevConv?.primingQueue) ? prevConv.primingQueue : [],
         priorWriteSig: prevConv?.writeSig ?? '',
         workspaceScope: resolveWorkspaceScope(input),
       };
@@ -199,7 +198,6 @@ async function handlePreInvocation(paths, input) {
         writeSig: afterSig,
         writeCount: afterCount,
         pendingInjection: payload.outPendingInjection ?? null,
-        primingQueue: Array.isArray(payload.outPrimingQueue) ? payload.outPrimingQueue : (prevConv?.primingQueue ?? []),
         at: now,
       };
       await saveTurnState(paths.turnStateFile, turnState, renameWithRetry);

@@ -163,7 +163,6 @@ test('无头桥接与 Antigravity 适配器：MCP stdio 写入 + Hook 按轮召�
     const turnState = JSON.parse(await readFile(join(dir, '.turn-state.json'), 'utf8'));
     assert.equal(turnState.conversations['conv-1'].totalTurns, 3, '真实总轮数应独立累加至 3（重复唤醒已去重拦截）');
     assert.equal(turnState.conversations['conv-1'].turnsSinceWrite, 0, 'slot 写入被识别为写活跃后应归零未写计数');
-    assert.ok(Array.isArray(turnState.conversations['conv-1'].primingQueue) && turnState.conversations['conv-1'].primingQueue.length >= 1, '跨短命 Hook 进程应持续传递会话 Priming 队列');
     const diskStore = JSON.parse(await readFile(join(dir, 'store.json'), 'utf8'));
     assert.ok((diskStore.memories[0].recallHits ?? diskStore.memories[0].hits ?? 0) >= 1, '跨短命 Hook 进程应正常累计召回命中');
   } finally {

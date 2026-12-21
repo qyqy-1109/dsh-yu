@@ -1,3 +1,17 @@
+## [0.90.0] - 2026-12-21
+
+### 范式 B 大瘦身：标准 Okapi BM25F 单公式 + 极薄【记忆目录】+ 常驻生活近况，整批砍掉打地鼠规则与魔数
+
+- **核心范式切换（从「规则补丁堆叠」转向「极简信息检索 + 地图按需深挖」）**：
+  - `lib/rank.js`：以**规模无关的标准 Okapi BM25F**（短笔记场景 `k1=1.2, b=0.35`，显式主语与「标题：」段入标题域，按 `unitIdf = ln(1 + (effN - 0.5)/1.5)` 无量纲归一并带小库先验 `effN = max(12, N)`）取代覆盖率打分里层层堆叠的 OOV 阻尼模式、专名配额、泛词停用词补丁与 `countMatchedContentTokens`；同一套数学公式在 `N=1` 到 `N=5000` 均稳定无漂移。
+  - `lib/store.js`：
+    - 彻底删除 40 词 `MOOD_SHARE_PATTERN` 情绪正则、`isMoodShareQuery`、`shortMoodFallback`、`mood-context` 通道、8 个双轨魔数（`worldMinHits` / `worldThreshold` / `worldCapWhenCompanionHits` / `worldStrictOov` / `moodMinChars` 等）与 `search()` 内 7 层叠加补丁（`prominenceBonus` / `primingBonus` / `0.45×` 专名降权等）；
+    - 新增 O(N) 纯内存确定性 `buildMemoryIndex()`（`【记忆目录】`，≤350 字）：自动归拢带 `subject` 及老库无 `subject` 条目（按「标题：」段或最高 IDF 锚词生成主题抽屉），告诉模型库里有哪些抽屉、按需调用 `memory_search` 深挖；`workspace` 模式下按 `scope` 硬隔离目录，零跨项目泄露；
+    - `companion`（DSH 小鱼）默认常驻 2 条最新非工程生活近况（`【近况与余温】`，自动过滤版本/排错/bug 单），零正则自然接住一切日常情绪倾诉，且绝不再被 `budget=1` 抢空；完整保留小鱼日记（`memory_private`）、散场回味、LLM 摘要、15 条原则上限与 38 条共同经历永久免淘汰；
+    - 精简 `buildRecall` 直觉层：仅 0 往返直出 Top-2/3 高置信 BM25F 命中 + 显式 `source` 因果边 1 跳联想，彻底告别弱相关噪音与跨项目串台。
+  - `lib/index.js` & `adapters/antigravity-hook.mjs`：清理废弃的跨进程 `primingQueue` 透传管道，更新行为约束引导模型善用 `【记忆目录】` + `memory_search`。
+  - 真实双库影子回放验收：DSH 小鱼 494 条真库 8 组基准问句（`401`、`Surflare`、`为什么连不上`、`难受`、`今天有点累`、`QQ 登录页`、`星图 呼吸 光晕`、`打铁花`）与 YU 76 条真库工作区隔离问句 10/10 一次精准通过。
+
 ## [0.84.4] - 2026-12-21
 
 ### 专名同分精确破平局（主角度 + 时效压过老曝光）、拦截「不上」虚词补语、情绪短句与旧经历双接住

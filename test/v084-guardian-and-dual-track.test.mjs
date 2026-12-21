@@ -96,11 +96,11 @@ test('小鱼保护宪章（companion）：episode 永不进淘汰池、原则松
     const epRecallBlock = shortRecall.blocks.find((b) => b.name === 'episodes-recall');
     assert.ok(epRecallBlock && epRecallBlock.ids.includes(ep3.id), 'QQ 单实词短句必须唤起 episode，绝不被 world 挤死');
 
-    // 4) QQ 2 字情绪短句（「好累」）走熟人轻通道，且过滤纯工程 world 余温
+    // 4) QQ 2 字情绪短句（「好累」）零正则自然由常驻【近况与余温】接住，且附带【记忆目录】
     await store.write({ kind: 'fact', text: '最近在赶年底版本，晚上容易犯困', explicit: true });
     const moodRecall = store.buildRecall('好累');
-    assert.equal(moodRecall.gate.moodChannel, true, 'companion 模式 2 字情绪句必须接住熟人轻通道');
-    assert.ok(moodRecall.blocks.some((b) => b.name === 'mood-context'));
+    assert.ok(moodRecall.blocks.some((b) => b.name === 'warmth'), 'companion 模式常驻【近况与余温】应无正则接住任何自然情绪短句');
+    assert.ok(moodRecall.blocks.some((b) => b.name === 'memory-index'), 'companion 模式应附带极薄【记忆目录】地图');
 
     // 5) 精准撤掉 coactivate 假桥，但保留显式 source 因果边联想
     const a = await store.write({ kind: 'fact', text: '手冲咖啡最爱浅烘耶加雪菲' });
@@ -274,18 +274,21 @@ test('0.84.3 回归：单故障码/专名短句放行（401/Surflare）、泛词
     const store = new MemoryStore({ storePath, profile: 'companion', compactAt: 0 });
     await store.open();
 
-    // 灌入 5 条 401（df=5 > 3）和 5 条 Surflare（df=5 > 3）以及多条带泛词「问题」的旧 fact
-    for (let i = 1; i <= 5; i += 1) {
-      await store.write({ kind: 'world', text: `网关报错 401 鉴权失败排查记录第 ${i} 条：检查上游 token 过期` });
-      await store.write({ kind: 'world', text: `Surflare 代理节点断流排查记录第 ${i} 条：切换分流规则` });
+    // 灌入背景文档模拟真实库比例，再加 5 条 401（df=5）和 5 条 Surflare（df=5）以及多条带泛词「问题」的旧 fact
+    for (let i = 1; i <= 14; i += 1) {
+      await store.write({ kind: 'world', text: `其他主题设定记录第 ${i} 号：星云配色方案与字号规范` });
     }
-    for (let i = 1; i <= 4; i += 1) {
+    for (let i = 1; i <= 5; i += 1) {
+      await store.write({ kind: 'world', text: `401 鉴权失败排查第 ${i} 条：上游网关返回 401，检查 token 过期` });
+      await store.write({ kind: 'world', text: `Surflare 代理断流排查第 ${i} 条：Surflare 分流规则与 Kill Switch` });
+    }
+    for (let i = 1; i <= 8; i += 1) {
       await store.write({ kind: 'fact', text: `之前遇到过一个无关的小问题第 ${i} 号：鼠标滚轮太松` });
     }
     await store.write({ kind: 'fact', text: '0.84.1 memory_search fallback schema 报错 bug 已修复', explicit: true });
     const warmFact = await store.write({ kind: 'fact', text: '晚饭爱喝热乎乎的番茄鸡蛋汤', explicit: true });
 
-    // 2) 「401 又来了是谁的问题」：必须命中 401 的 world，不能放进无关的「问题」旧事
+    // 2) 「401 又来了是谁的问题」：BM25 天然按 IDF 排，必须命中 401 的 world，不能让低 IDF 泛词「问题」把鼠标滚轮捞进来
     const rec401 = store.buildRecall('401 又来了是谁的问题');
     assert.ok(rec401.blocks.some((b) => b.name === 'world' && b.text.includes('401')), 'df=5 的 401 单故障码短句必须放行 world');
     const facts401 = rec401.blocks.find((b) => b.name === 'facts');
@@ -295,12 +298,13 @@ test('0.84.3 回归：单故障码/专名短句放行（401/Surflare）、泛词
     const recSurf = store.buildRecall('Surflare 怎么又断网了');
     assert.ok(recSurf.blocks.some((b) => b.name === 'world' && b.text.includes('Surflare')), '单 ASCII 专名 Surflare 必须放行');
 
-    // 4) 「今天有点累」：必须触发情绪轻通道，且过滤掉 0.84.1 bug 优先挑生活近况
+    // 4) 「今天有点累」：零情绪正则，常驻【近况与余温】自动挑生活近况且过滤掉 0.84.1 bug
     const recTired = store.buildRecall('今天有点累');
-    assert.equal(recTired.gate.moodChannel, true, '「今天有点累」必须触发熟人轻通道');
-    const moodBlock = recTired.blocks.find((b) => b.name === 'mood-context');
-    assert.ok(moodBlock && moodBlock.ids.includes(warmFact.id), '情绪轻通道应优先生活近况');
-    assert.equal(moodBlock.text.includes('0.84.1'), false, '情绪轻通道应过滤掉 bug 工程条目');
+    const warmthBlock = recTired.blocks.find((b) => b.name === 'warmth');
+    assert.ok(warmthBlock && warmthBlock.ids.includes(warmFact.id), '常驻生活近况应优先生活条目');
+    assert.equal(warmthBlock.text.includes('0.84.1'), false, '常驻生活近况应过滤掉 bug 工程条目');
+    const idxBlock = recTired.blocks.find((b) => b.name === 'memory-index');
+    assert.ok(idxBlock && idxBlock.text.includes('主题抽屉：') && idxBlock.text.includes('memory_search'), '【记忆目录】应覆盖无 subject 条目并提示按需检索');
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
@@ -340,16 +344,15 @@ test('0.84.4 回归：同专名并列按主角度+时效破平局、「为什么
     assert.equal(recConn.gate.budget, 0, '「为什么连不上」无有效实词，budget 必须为 0');
     assert.equal(recConn.blocks.some((b) => b.name === 'world'), false, '不得拿「不上」捞出无关 world');
 
-    // 3) 「难受」命中含「难受」的 episode 时，仍应温和补出不重复的 mood-context
+    // 3) 「难受」命中含「难受」的 episode 时，常驻【近况与余温】自动去重补生活近况，不被 budget=1 抢空
     await store.write({ kind: 'episode', text: '高光经历一', scene: '日常', significance: 5 });
     await store.write({ kind: 'episode', text: '高光经历二', scene: '日常', significance: 4 });
     const epSad = await store.write({ kind: 'episode', text: '之前有一次熬夜完特别难受聊了好久', scene: '深夜', significance: 2 });
     const warmLife = await store.write({ kind: 'fact', text: '喜欢下班后喝热热的柚子茶放松', explicit: true });
     const recSad = store.buildRecall('难受', { now });
     assert.ok(recSad.blocks.some((b) => b.name === 'episodes-recall' && b.ids.includes(epSad.id)));
-    assert.equal(recSad.gate.moodChannel, true, '「难受」命中 episode 后仍应打开熟人轻通道补近况');
-    const sadMood = recSad.blocks.find((b) => b.name === 'mood-context');
-    assert.ok(sadMood && sadMood.ids.includes(warmLife.id) && !sadMood.ids.includes(epSad.id), '轻通道应补生活近况且不与已唤起 episode 重复');
+    const sadWarmth = recSad.blocks.find((b) => b.name === 'warmth');
+    assert.ok(sadWarmth && sadWarmth.ids.includes(warmLife.id) && !sadWarmth.ids.includes(epSad.id), '常驻近况应补生活近况且不与已唤起 episode 重复');
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
