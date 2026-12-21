@@ -1,3 +1,14 @@
+## [0.84.3] - 2026-12-21
+
+### 双轨短句对等校准（放行单故障码/专名、拦泛词噪音、自然情绪过滤工程单）+ 摘要词边界修复
+
+- `lib/rank.js` & `lib/store.js`：
+  - `SCORE_STOP` 补齐汉语泛词（`问题/情况/原因/方式/方法/东西/地方/有点/是谁/又来` 等）；
+  - `countMatchedContentTokens` 将精确 ASCII/数字专名标识符放宽至 `df ≤ max(15, 6% N)`，解决「401 又来了是谁的问题」「Surflare 怎么又断网了」单专名短句被 `worldMinHits=2` 误杀的问题；
+  - 新增专名锚定降权（问句带专名/故障码而候选未命中时 `0.45×`）与单高频中文泛词降级为 `weak`，拉平陪伴轨与百科轨的短句对等精度；
+  - 扩充 `MOOD_SHARE_PATTERN`（覆盖「有点累 / 累了 / 好困 / 有点烦 / 难受」等自然口语），情绪轻通道优先过滤工程排错/版本 bug 条目。
+- `lib/summary.js`：`extractPoint` 对含 ASCII 的主题词改用标识符词边界正则替换，彻底修复把 `dsh-memory-loom` / `memory_search` 抠成 `dsh- -loom` / `_search` 的摘要毁容 Bug。
+
 ## [0.84.2] - 2026-12-21
 
 ### 修复 DSH `<system-reminder>` 撑爆检索分母致 0 命中 + `memory_search` 兜底含摘要报 `invalid output`

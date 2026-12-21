@@ -10,6 +10,7 @@ import { computeHealth, STATUS } from '../lib/health.js';
 import { openLoop, wake } from '../lib/private.js';
 import { extractWorkspaceScope, stripHostBoilerplate } from '../lib/index.js';
 import { createHeadlessHost } from '../lib/bridge.js';
+import { extractPoint } from '../lib/summary.js';
 
 async function makeTempDir(prefix = 'loom-v084-') {
   return mkdtemp(join(tmpdir(), prefix));
@@ -256,6 +257,50 @@ test('0.84.2 回归：memory_search 0 命中兜底时间线含 summary 时，fal
       '小鱼小鱼，给你调了一下记忆插件，感觉怎么样',
       '必须整块剥离 <system-reminder>，绝不让 200 个宿主技能目录词撑爆检索分母',
     );
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('0.84.3 回归：单故障码/专名短句放行（401/Surflare）、泛词「问题」不污染陪伴轨、「今天有点累」滤掉bug、摘要不抠坏标识符', async () => {
+  // 1) 摘要 extractPoint 绝不从 dsh-memory-loom / memory_search 中间抠掉 memory
+  const point = extractPoint('dsh-memory-loom 0.84.1 memory_search 兜底补齐字段', 'memory', 60);
+  assert.ok(point.includes('dsh-memory-loom'), `不应抠坏 dsh-memory-loom，实际：${point}`);
+  assert.ok(point.includes('memory_search'), `不应抠坏 memory_search，实际：${point}`);
+
+  const dir = await makeTempDir();
+  const storePath = join(dir, 'store.json');
+  try {
+    const store = new MemoryStore({ storePath, profile: 'companion', compactAt: 0 });
+    await store.open();
+
+    // 灌入 5 条 401（df=5 > 3）和 5 条 Surflare（df=5 > 3）以及多条带泛词「问题」的旧 fact
+    for (let i = 1; i <= 5; i += 1) {
+      await store.write({ kind: 'world', text: `网关报错 401 鉴权失败排查记录第 ${i} 条：检查上游 token 过期` });
+      await store.write({ kind: 'world', text: `Surflare 代理节点断流排查记录第 ${i} 条：切换分流规则` });
+    }
+    for (let i = 1; i <= 4; i += 1) {
+      await store.write({ kind: 'fact', text: `之前遇到过一个无关的小问题第 ${i} 号：鼠标滚轮太松` });
+    }
+    await store.write({ kind: 'fact', text: '0.84.1 memory_search fallback schema 报错 bug 已修复', explicit: true });
+    const warmFact = await store.write({ kind: 'fact', text: '晚饭爱喝热乎乎的番茄鸡蛋汤', explicit: true });
+
+    // 2) 「401 又来了是谁的问题」：必须命中 401 的 world，不能放进无关的「问题」旧事
+    const rec401 = store.buildRecall('401 又来了是谁的问题');
+    assert.ok(rec401.blocks.some((b) => b.name === 'world' && b.text.includes('401')), 'df=5 的 401 单故障码短句必须放行 world');
+    const facts401 = rec401.blocks.find((b) => b.name === 'facts');
+    assert.equal(facts401?.text?.includes('鼠标滚轮') ?? false, false, '泛词「问题」不得把无关旧事捞进陪伴轨');
+
+    // 3) 「Surflare 怎么又断网了」：单 ASCII 专名必须命中，不再 0 命中
+    const recSurf = store.buildRecall('Surflare 怎么又断网了');
+    assert.ok(recSurf.blocks.some((b) => b.name === 'world' && b.text.includes('Surflare')), '单 ASCII 专名 Surflare 必须放行');
+
+    // 4) 「今天有点累」：必须触发情绪轻通道，且过滤掉 0.84.1 bug 优先挑生活近况
+    const recTired = store.buildRecall('今天有点累');
+    assert.equal(recTired.gate.moodChannel, true, '「今天有点累」必须触发熟人轻通道');
+    const moodBlock = recTired.blocks.find((b) => b.name === 'mood-context');
+    assert.ok(moodBlock && moodBlock.ids.includes(warmFact.id), '情绪轻通道应优先生活近况');
+    assert.equal(moodBlock.text.includes('0.84.1'), false, '情绪轻通道应过滤掉 bug 工程条目');
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
