@@ -277,7 +277,7 @@ test('HTTP：GET /api/self 与 POST /api/self 走的是同一份库和同一套�
     assert.equal(view.composed.chars, 0, '空库没有自我块');
     assert.equal(view.core, null, '内核未定就是 null，不是空字符串');
     assert.equal(view.budget.coreMax, 120, '预算随读一起给，面板不用自己记数');
-    assert.equal(view.budget.principleLimit, 9);
+    assert.equal(view.budget.principleLimit, 15, 'DSH companion 默认松绑至 15 条原则护小鱼');
 
     // ② 内核：面板能写；没写理由的要被挡，并且原因是给人看的
     const refused = makeRes();
@@ -401,7 +401,7 @@ test('写入提醒：真跑到第 6 轮，提醒要加进注入里，而且不�
   // 这条防线之前是坏的：`renderInjection` 返回的是**字符串**，旧代码却对它做
   // `injection.text += …` —— ESM 严格模式下给原始值加属性直接 TypeError。
   // 而 shouldNudge 的纯函数测试照样绿，所以一直没红：测了判据，没测那条路径。
-  const env = await bootstrap();
+  const env = await bootstrap({ profile: 'default' });
   try {
     const preStep = env.listeners.find((entry) => entry.event === 'agent/pre-step').handler;
     const write = env.tools.find((tool) => tool.name === 'memory_write');
@@ -649,7 +649,7 @@ test('模型归纳失败：摘要保持抽取式，错误只留痕不抛给写�
 });
 
 test('观测：一份注入没人用、满 3 轮结案，并留下「未命中」的痕迹', async () => {
-  const env = await bootstrap();
+  const env = await bootstrap({ usedSignal: true, profile: 'default' });
   try {
     const preStep = env.listeners.find((entry) => entry.event === 'agent/pre-step').handler;
     const write = env.tools.find((tool) => tool.name === 'memory_write');
@@ -680,7 +680,7 @@ test('观测：一份注入没人用、满 3 轮结案，并留下「未命中�
 });
 
 test('使用信号：下一轮说到同一条记忆的指纹词，才算「用上了」', async () => {
-  const env = await bootstrap();
+  const env = await bootstrap({ usedSignal: true, profile: 'default' });
   try {
     const preStep = env.listeners.find((entry) => entry.event === 'agent/pre-step').handler;
     const write = env.tools.find((tool) => tool.name === 'memory_write');

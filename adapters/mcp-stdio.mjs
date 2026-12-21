@@ -26,15 +26,17 @@ const SERVER_VERSION = (() => {
 const PROTOCOL_VERSIONS = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
 
 function parseCliOptions(argv) {
-  const out = {};
+  const out = { noInstructions: process.env.MEMORY_LOOM_MCP_INSTRUCTIONS === '0' };
   for (let i = 0; i < argv.length; i += 1) {
     if (argv[i] === '--store' && argv[i + 1]) out.storePath = argv[++i];
     else if (argv[i] === '--data-dir' && argv[i + 1]) out.dataDir = argv[++i];
+    else if (argv[i] === '--no-instructions') out.noInstructions = true;
   }
   return out;
 }
 
-const paths = resolveBridgePaths(parseCliOptions(process.argv.slice(2)));
+const cliOptions = parseCliOptions(process.argv.slice(2));
+const paths = resolveBridgePaths(cliOptions);
 
 // 启动期传 deferOpen: true，纯粹做静态工具 schema 提取，绝不在跨进程锁外触发 store.open() 建库或迁移写盘
 const runtimeHost = createHeadlessHost({ storePath: paths.storePath, deferOpen: true });
@@ -56,29 +58,38 @@ function sendRpc(payload) {
   }
 }
 
+function isReadOnlyToolCall(name, args) {
+  if (name === 'memory_search' || name === 'memory_stats' || name === 'memory_private') return true;
+  if (name === 'memory_self' && (!args?.action || args.action === 'read')) return true;
+  if (name === 'memory_loop' && (!args?.action || args.action === 'list')) return true;
+  return false;
+}
+
 let callQueue = Promise.resolve();
 
 function executeToolSerialized(name, args) {
+  const runBody = async () => {
+    const tool = runtimeHost.tools.find((entry) => entry.name === name);
+    if (tool === undefined) throw new Error(`memory-loom: 未知工具 ${name}`);
+    const value = await tool.execute(args ?? {}, { agent: { session: { id: 'antigravity-mcp' } } });
+    let text = '';
+    if (typeof tool.output?.render === 'function') {
+      const blocks = tool.output.render(args ?? {}, value);
+      if (Array.isArray(blocks)) {
+        text = blocks
+          .filter((b) => b?.type === 'text' && typeof b.text === 'string')
+          .map((b) => b.text)
+          .join('\n');
+      }
+    }
+    return { result: value, rendered: text };
+  };
+
   callQueue = callQueue.then(async () => {
     try {
-      const { result, rendered } = await withStoreLock(paths.lockFile, async () => {
-        const tool = runtimeHost.tools.find((entry) => entry.name === name);
-        if (tool === undefined) throw new Error(`memory-loom: 未知工具 ${name}`);
-        const value = await tool.execute(args ?? {}, { agent: { session: { id: 'antigravity-mcp' } } });
-        let text = '';
-        if (typeof tool.output?.render === 'function') {
-          const blocks = tool.output.render(args ?? {}, value);
-          if (Array.isArray(blocks)) {
-            text = blocks
-              .filter((b) => b?.type === 'text' && typeof b.text === 'string')
-              .map((b) => b.text)
-              .join('\n');
-          }
-        }
-        return { result: value, rendered: text };
-      });
-      // 优先输出人类可读的 rendered 文本，避免把整包裸 JSON 字段倒进上下文破坏对话感；
-      // 各工具 render() 均已携带后续操作所需的 id。仅当无 render 时兜底 JSON。
+      const { result, rendered } = isReadOnlyToolCall(name, args)
+        ? await runBody()
+        : await withStoreLock(paths.lockFile, runBody);
       const outText = rendered.length > 0 ? rendered : JSON.stringify(result);
       return { content: [{ type: 'text', text: outText }], isError: result?.ok === false };
     } catch (error) {
@@ -114,7 +125,7 @@ function handleMessage(request) {
           protocolVersion: negotiated,
           capabilities: { tools: {} },
           serverInfo: { name: SERVER_NAME, version: SERVER_VERSION },
-          ...(typeof runtimeHost.policy === 'string' && runtimeHost.policy.length > 0
+          ...(!cliOptions.noInstructions && typeof runtimeHost.policy === 'string' && runtimeHost.policy.length > 0
             ? { instructions: runtimeHost.policy }
             : {}),
         },

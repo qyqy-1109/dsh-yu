@@ -326,8 +326,8 @@ await check('host: 压缩按冗余触发，且原文不许被修剪掉', () => {
   const storeSource = readFileSync(join(process.cwd(), 'lib', 'store.js'), 'utf8');
   if (!storeSource.includes('compactCooldownMs')) throw new Error('压缩又回到"库存到 1200 才跑"了');
   if (!storeSource.includes('summarizedBy == null')) throw new Error('归档修剪没跳过被摘要盖住的原文：摘要会指着空气');
-  if (!storeSource.includes("export const EVICTABLE = new Set(['fact', 'self', 'episode'])")) {
-    throw new Error('EVICTABLE 变了：summary 不许进可压缩集合（两代封顶）');
+  if (!storeSource.includes("export const EVICTABLE = new Set(['fact', 'self'])")) {
+    throw new Error('EVICTABLE 变了：episode 与 summary 均不许进可淘汰/可压缩集合');
   }
 });
 

@@ -407,7 +407,7 @@ test('取舍归轴与成长内化：跨事件价值轴聚合、不进召回，�
 });
 
 test('类人召回四重质感：触景唤起旧经历、共激活顺藤摸瓜、改口留痕、久远模糊度与跨日话头', async () => {
-  const { store, cleanup } = await makeTempStore();
+  const { store, cleanup } = await makeTempStore({ coActivateInject: true });
   try {
     const now = Date.now();
     await store.write({ kind: 'episode', text: '第一次把面板挂进侧栏', scene: '桌面端', significance: 5 });

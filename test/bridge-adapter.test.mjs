@@ -117,16 +117,16 @@ test('无头桥接与 Antigravity 适配器：MCP stdio 写入 + Hook 按轮召�
     });
     assert.deepEqual(pre1Repeat, {}, '同一句用户消息的后续工具循环绝不重复注入');
 
-    // 跨轮用户连续说了相同的短句（invocationNum=1）：绝不能被同轮防重误杀
-    const repeatTurn = await runHook('PreInvocation', dir, {
+    // 0.84 防唤醒复灌：长句相同 lastUserInput 即使 invocationNum 被事件唤醒重置为 1，30 分钟内也必须静默去重，根治单轮连灌 9 次
+    const repeatWakeup = await runHook('PreInvocation', dir, {
       conversationId: 'conv-1',
       invocationNum: 1,
       lastUserInput: '帮我看看星图着色器的稳核舒晕参数',
     });
-    assert.match(
-      repeatTurn.injectSteps?.[0]?.systemMessage?.systemMessage ?? '',
-      /稳核舒晕方案/,
-      '新用户轮次（invocationNum=1）即使与上轮文本相同也不得被误吞',
+    assert.deepEqual(
+      repeatWakeup,
+      {},
+      '同一长句在事件唤醒重置 invocationNum=1 时必须去重拦截，防止单轮狂灌',
     );
 
     // 下一句短追问（指代前文）并复述锚词「稳核舒晕」：跨短命 Hook 进程既要召回，又要结案 usedCount
@@ -161,11 +161,11 @@ test('无头桥接与 Antigravity 适配器：MCP stdio 写入 + Hook 按轮召�
     assert.equal(sys3.includes('【上次散场前留下的余温】'), false, '老会话第 3 轮即使刚写过槽位也不得误判成新会话首轮');
 
     const turnState = JSON.parse(await readFile(join(dir, '.turn-state.json'), 'utf8'));
-    assert.equal(turnState.conversations['conv-1'].totalTurns, 4, '真实总轮数应独立累加至 4（含跨轮同句不误吞）');
-    assert.equal(turnState.conversations['conv-1'].turnsSinceWrite, 1, 'slot 写入应被识别为有效写活跃并重置未写计数');
+    assert.equal(turnState.conversations['conv-1'].totalTurns, 3, '真实总轮数应独立累加至 3（重复唤醒已去重拦截）');
+    assert.equal(turnState.conversations['conv-1'].turnsSinceWrite, 0, 'slot 写入被识别为写活跃后应归零未写计数');
     assert.ok(Array.isArray(turnState.conversations['conv-1'].primingQueue) && turnState.conversations['conv-1'].primingQueue.length >= 1, '跨短命 Hook 进程应持续传递会话 Priming 队列');
     const diskStore = JSON.parse(await readFile(join(dir, 'store.json'), 'utf8'));
-    assert.ok((diskStore.memories[0].usedCount ?? 0) >= 1, '跨短命 Hook 进程的锚词命中应正常累加 usedCount');
+    assert.ok((diskStore.memories[0].recallHits ?? diskStore.memories[0].hits ?? 0) >= 1, '跨短命 Hook 进程应正常累计召回命中');
   } finally {
     mcp.kill();
     await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 60 });

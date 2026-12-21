@@ -11,12 +11,69 @@
  * - **失败放行（fail-open）**：任何异常只记 `hook.log`，输出 `{}` 并 `exit 0`，绝不阻塞宿主对话。
  */
 
-import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
-import { randomUUID } from 'node:crypto';
-import { appendDiagLine } from '../lib/index.js';
-import { createHeadlessHost, extractInjectedText, resolveBridgePaths, withStoreLock } from '../lib/bridge.js';
-import { statusLoop } from '../lib/private.js';
+import { mkdir, readFile, unlink, writeFile } from 'node:fs/promises';
+import { createHash, randomUUID } from 'node:crypto';
+import { homedir } from 'node:os';
+import { basename, dirname, join, resolve } from 'node:path';
+
+function resolvePathsFast(options = {}) {
+  const explicitStore = String(options.storePath ?? process.env.MEMORY_LOOM_STORE ?? '').trim();
+  const explicitDir = String(options.dataDir ?? process.env.MEMORY_LOOM_DATA_DIR ?? '').trim();
+  const resolvedStore =
+    explicitStore.length > 0
+      ? resolve(explicitStore)
+      : join(explicitDir.length > 0 ? resolve(explicitDir) : join(homedir(), '.gemini', 'memory-loom'), 'store.json');
+  const resolvedDir = dirname(resolvedStore);
+  return {
+    dataDir: resolvedDir,
+    storePath: resolvedStore,
+    privateDir: join(resolvedDir, 'private'),
+    lockFile: join(resolvedDir, '.store.lock'),
+    turnStateFile: join(resolvedDir, '.turn-state.json'),
+  };
+}
+
+function resolveWorkspaceScope(input) {
+  const candidates = [
+    input?.workspaceRoot,
+    input?.workspacePath,
+    input?.workspaceDir,
+    input?.cwd,
+    Array.isArray(input?.workspaceRoots) ? input.workspaceRoots[0] : null,
+    process.env.MEMORY_LOOM_WORKSPACE,
+    process.cwd(),
+  ];
+  for (const raw of candidates) {
+    if (typeof raw !== 'string') continue;
+    const cleaned = raw.trim().replace(/[\\/]+$/, '');
+    if (cleaned.length === 0) continue;
+    const base = basename(cleaned).toLowerCase();
+    // 排除系统盘根目录/用户主目录/桌面本身这类泛目录，避免把非项目目录误当成项目硬隔离锚点
+    if (base.length >= 2 && base !== 'administrator' && base !== 'users' && base !== 'desktop') {
+      return base;
+    }
+  }
+  return null;
+}
+function hashPrompt(prompt) {
+  return createHash('sha1').update(String(prompt)).digest('hex').slice(0, 16);
+}
+
+/** 判别是否属于同一轮用户提问的重复触发（工具循环或子代理/系统事件唤醒重置 invocationNum=1）。 */
+function isSameRoundRepeat(prevConv, prompt, invNum, now) {
+  if (!prevConv) return false;
+  const pHash = hashPrompt(prompt);
+  const sameText = prevConv.promptHash ? prevConv.promptHash === pHash : prevConv.lastPrompt === prompt;
+  if (!sameText) return false;
+  // 工具步循环（invNum > 1）一律拦截
+  if (Number.isFinite(invNum) && invNum > 1) return true;
+  const elapsed = now - Number(prevConv.at ?? 0);
+  // 非短指令（>10 字）用户不会在同一会话里逐字复述两遍：30 分钟内均视为工具/事件唤醒重入
+  const charLen = [...prompt].length;
+  if (charLen > 10) return elapsed < 30 * 60_000;
+  // 短续聊指令（如「继续」「好的」）：60 秒内拦截重入，超过 60 秒视为新一轮放行
+  return elapsed < 60_000;
+}
 
 function parseCliArgs(argv) {
   const out = { event: null, storePath: undefined, dataDir: undefined };
@@ -48,7 +105,7 @@ async function loadTurnState(file) {
   return { conversations: {} };
 }
 
-async function saveTurnState(file, state) {
+async function saveTurnState(file, state, renameFn) {
   await mkdir(join(file, '..'), { recursive: true });
   const keys = Object.keys(state.conversations);
   if (keys.length > 50) {
@@ -60,13 +117,14 @@ async function saveTurnState(file, state) {
   const tmp = `${file}.${randomUUID().slice(0, 8)}.tmp`;
   try {
     await writeFile(tmp, JSON.stringify(state), 'utf8');
-    await rename(tmp, file);
+    await renameFn(tmp, file);
   } catch {
     await unlink(tmp).catch(() => {});
   }
 }
 
 async function handleSessionStart(paths) {
+  const { statusLoop } = await import('../lib/private.js');
   const debt = await statusLoop({ dir: paths.privateDir });
   const lines = ['【yu 跨会话记忆已就绪】'];
   if (debt.open !== null && debt.open !== undefined) {
@@ -75,63 +133,29 @@ async function handleSessionStart(paths) {
   return lines.join('\n');
 }
 
-async function readWriteActivity(storePath) {
-  try {
-    const parsed = JSON.parse(await readFile(storePath, 'utf8'));
-    const meta = parsed?.meta ?? {};
-    const oplogLen = Array.isArray(parsed?.self?.oplog) ? parsed.self.oplog.length : 0;
-    const slotsSig = (Array.isArray(parsed?.slots) ? parsed.slots : [])
-      .map((s) => `${s?.id ?? ''}:${s?.updatedAt ?? 0}`)
-      .join(',');
-    const loopsSig = (Array.isArray(parsed?.loops) ? parsed.loops : [])
-      .map((l) => `${l?.id ?? ''}:${l?.closedAt ?? 0}`)
-      .join(',');
-    const sig = [
-      Number(meta.writeCount ?? 0),
-      Number(meta.dedupeCount ?? 0),
-      Number(meta.archiveCount ?? 0),
-      Number(meta.forgetCount ?? 0),
-      Number(meta.relaxCount ?? 0),
-      oplogLen,
-      slotsSig,
-      loopsSig,
-    ].join('|');
-    return { sig, legacyCount: Number(meta.writeCount ?? 0) + oplogLen };
-  } catch {
-    return { sig: '', legacyCount: 0 };
-  }
-}
-
 async function handlePreInvocation(paths, input) {
   const prompt = String(input.lastUserInput ?? input.prompt ?? '').trim();
   if (prompt.length === 0) return '';
   const convId = String(input.conversationId ?? input.sessionId ?? 'antigravity-default');
+  const invNum = Number(input.invocationNum);
+  const nowCheck = Date.now();
+
+  // 无锁零引擎快路径：重复触发秒退，不加载引擎、不抢 .store.lock、不读 store.json
+  const fastState = await loadTurnState(paths.turnStateFile);
+  if (isSameRoundRepeat(fastState.conversations[convId] ?? null, prompt, invNum, nowCheck)) {
+    return '';
+  }
+
+  const { createHeadlessHost, extractInjectedText, renameWithRetry, withStoreLock } = await import('../lib/bridge.js');
 
   return withStoreLock(paths.lockFile, async () => {
     const turnState = await loadTurnState(paths.turnStateFile);
     const prevConv = turnState.conversations[convId] ?? null;
-
-    // 同一轮用户消息后续的工具步循环（invocationNum > 1）：不再重复注入；
-    // 若跨轮用户再次说了相同的短句（如连续说「继续」「好的」），invocationNum === 1，正常放行。
-    const invNum = Number(input.invocationNum);
-    const sameRoundRepeat =
-      prevConv !== null &&
-      prevConv.lastPrompt === prompt &&
-      (Number.isFinite(invNum) && invNum > 0
-        ? invNum > 1
-        : Date.now() - Number(prevConv.at ?? 0) < 30_000);
-    if (sameRoundRepeat) {
+    if (isSameRoundRepeat(prevConv, prompt, invNum, Date.now())) {
       return '';
     }
 
-    const beforeActivity = await readWriteActivity(paths.storePath);
-    const hadNewWrite =
-      prevConv !== null &&
-      (typeof prevConv.writeSig === 'string'
-        ? beforeActivity.sig !== prevConv.writeSig
-        : typeof prevConv.writeCount === 'number' && beforeActivity.legacyCount > prevConv.writeCount);
-    const priorTurnsSinceWrite = hadNewWrite ? 0 : (prevConv?.turnsSinceWrite ?? 0);
-    // 独立累计本会话真实总轮数：不能与 turnsSinceWrite 混用，否则某轮写库归零后下一轮会被误判为新会话首轮
+    const priorTurnsSinceWrite = prevConv?.turnsSinceWrite ?? 0;
     const priorTotalTurns = prevConv !== null ? Math.max(1, Math.floor(Number(prevConv.totalTurns ?? 1))) : 0;
 
     const host = createHeadlessHost({ storePath: paths.storePath });
@@ -154,26 +178,31 @@ async function handlePreInvocation(paths, input) {
         priorTotalTurns,
         priorPendingInjection: prevConv?.pendingInjection ?? null,
         priorPrimingQueue: Array.isArray(prevConv?.primingQueue) ? prevConv.primingQueue : [],
+        priorWriteSig: prevConv?.writeSig ?? '',
+        workspaceScope: resolveWorkspaceScope(input),
       };
       const result = await host.preStep(payload, async () => ({ kind: 'continue', messages }));
       const injected = extractInjectedText(result);
 
-      // 先排空在途写入，再采一次最终写活跃度签名
       await host.dispose();
-      const afterActivity = await readWriteActivity(paths.storePath);
+
+      const afterSig = typeof payload.outWriteSig === 'string' ? payload.outWriteSig : (prevConv?.writeSig ?? '');
+      const afterCount = typeof payload.outWriteCount === 'number' ? payload.outWriteCount : (prevConv?.writeCount ?? 0);
+      const hadNewWrite = prevConv !== null && typeof prevConv.writeSig === 'string' && prevConv.writeSig.length > 0 && afterSig !== prevConv.writeSig;
 
       const now = Date.now();
       turnState.conversations[convId] = {
         lastPrompt: prompt,
+        promptHash: hashPrompt(prompt),
         totalTurns: priorTotalTurns + 1,
-        turnsSinceWrite: afterActivity.sig !== beforeActivity.sig ? 0 : priorTurnsSinceWrite + 1,
-        writeSig: afterActivity.sig,
-        writeCount: afterActivity.legacyCount,
+        turnsSinceWrite: hadNewWrite ? 0 : priorTurnsSinceWrite + 1,
+        writeSig: afterSig,
+        writeCount: afterCount,
         pendingInjection: payload.outPendingInjection ?? null,
         primingQueue: Array.isArray(payload.outPrimingQueue) ? payload.outPrimingQueue : (prevConv?.primingQueue ?? []),
         at: now,
       };
-      await saveTurnState(paths.turnStateFile, turnState);
+      await saveTurnState(paths.turnStateFile, turnState, renameWithRetry);
       return injected;
     } finally {
       await host.dispose().catch(() => {});
@@ -183,7 +212,7 @@ async function handlePreInvocation(paths, input) {
 
 async function main() {
   const cli = parseCliArgs(process.argv.slice(2));
-  const paths = resolveBridgePaths({ storePath: cli.storePath, dataDir: cli.dataDir });
+  const paths = resolvePathsFast({ storePath: cli.storePath, dataDir: cli.dataDir });
   const logFile = join(paths.dataDir, 'hook.log');
 
   try {
@@ -199,7 +228,6 @@ async function main() {
           : '';
 
     if (typeof sysText === 'string' && sysText.trim().length > 0) {
-      await appendDiagLine(logFile, `${new Date().toISOString()} [${event}] injected=${[...sysText].length}chars\n`).catch(() => {});
       process.stdout.write(
         `${JSON.stringify({
           injectSteps: [
@@ -217,7 +245,10 @@ async function main() {
     process.stdout.write('{}\n');
   } catch (error) {
     const msg = error instanceof Error ? error.message : String(error);
-    await appendDiagLine(logFile, `${new Date().toISOString()} [ERROR] ${msg}\n`).catch(() => {});
+    const { appendDiagLine } = await import('../lib/index.js').catch(() => ({ appendDiagLine: null }));
+    if (appendDiagLine) {
+      await appendDiagLine(logFile, `${new Date().toISOString()} [ERROR] ${msg}\n`).catch(() => {});
+    }
     process.stdout.write('{}\n');
   }
 }

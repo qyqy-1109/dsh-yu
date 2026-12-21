@@ -1,3 +1,22 @@
+## [0.84.0] - 2026-12-21
+
+### 双宿主预设分流（小鱼保护宪章 `companion` vs IDE 工程 `workspace`）、陪伴/百科双轨召回与 P0 数据安全止血
+
+- **P0 数据安全、Windows 跨进程锁与 Hook 强去重止血**：
+  - `lib/store.js` 修复损坏/瞬时读错时 `open()` 置空库却记下原文件签名导致下一次 `#mutate()` 静默清库的致命隐患：`loadError !== null` 锁定只读拒写；`sync()` 纳入 `this.chain` 消除并发读写交错；`#persist()` 增加 Windows `EPERM/EBUSY/EACCES` 退避重试。
+  - `lib/bridge.js` `withStoreLock` 写完 `pid:token:ts` 立即 `close()` 释放 Windows 句柄，并做 `finally` token 验权绝不误删后来者锁，新增共享 `renameWithRetry`。
+  - `adapters/antigravity-hook.mjs` 改动态 `import` + 无锁零引擎秒退快路径，按 `(convId, promptHash)` 彻底拦截事件唤醒重置 `invocationNum=1` 引发的单轮狂灌；删去锁内两次重复全库 `readWriteActivity()` JSON 解析；`adapters/mcp-stdio.mjs` 为纯读工具摘锁并新增 `--no-instructions` 避免与 `AGENTS.md` 重复烧 Token。
+- **小鱼保护宪章（`profile: 'companion'`，DSH 生产默认）**：
+  - 将 `episode` 永久移出 `EVICTABLE`，彻底堵死 `#evict` 误删共同经历的风险；原则上限松绑至 `15 条 / 64 字 / 900 预算`，支持凭诚实理由自然退役（无需等 `broken>=1` 或 21 天休眠）；三档谦逊括号退出日常聊天注入，保留在 `memory_self(read)` 复盘区。
+  - 完整保留 `memory_private`、散场回味与真实 LLM 摘要；`lib/private.js` `wake({ gentle: true })` 在 DSH 端将未结账拒醒改为温和提醒。
+  - 修掉两处现网暗伤小鱼的召回卡点：`budget===1` 短句时陪伴轨（`episode/fact/self`）绝对优先，不再被 `world` 挤死；QQ 情绪轻通道放宽至 `≥2` 字接住「好累/好烦」，优先凑「1 近况 + 1 旧经历」；精准撤回 `coactivate` 共激活假桥注入，同时完整保留显式 `source` 因果边与跨层 `episode` 联想。
+- **双轨召回与 IDE 工作区防串台（`profile: 'workspace'`，无头桥默认）**：
+  - `lib/rank.js` 补全高频泛词停用表，`contentTokens` 补过滤 `isFunctionEdgeBigram`，`coverageScore` 新增 `dampingMode: 'strict'` 为百科轨（`world`）补上中文 OOV 分母温和阻尼，彻底根治分母塌缩虚高分，同时不伤陪伴轨口语。
+  - 记忆条目支持 `scope`；`extractWorkspaceScope` 与 `antigravity-hook.mjs` 提取当前 `cwd` 基名做 `world` 硬隔离（点名他项目临时解锁，代词句由本区概览兜底）；`workspace` 第 2 轮起静态契约块自动退潮（仅首轮或库有新写时注入），条目附短 ID `[#xxxxxx]`，拍平 `memory_write`/`memory_search` `oneOf` 重复 Schema 立省 ~6KB 上下文税。
+- **生态自净、紧凑瘦身与真实健康告警**：
+  - 废除结构性趋零的 `usedCount` 倒灌排序（`usedSignal` 改 opt-in）；修 `pre-step` 换话题清 `primingQueue` 顺序写反；排序去曝光回声室（激活度降至 `<=0.05` 平局打破）。
+  - `serializeStoreState` 剔除 `memories` 稀疏默认空值（`#normalizeShape` 无损还原）并单行化；高频事件（`memory.context/usage`、`edge.coactivate`、`store.reload`）纳入独立滚动配额；`compactRecallEvents` 省略 `recall.entries` 200 词零消费 `blockTokens`；摘要超 60 截断同步清空 `summarizedBy` 根绝僵尸归档；新增 IDF 实词覆盖率两档温和查重（`companion` 默认 `shadow` 观察、`workspace` 默认 `enforce` 合并）；`lib/health.js` 对超限约束、`world > 60%` 膨胀与去重率 `<2%` 真实触发 `DEGRADED`。
+
 ## [0.83.0] - 2026-12-17
 
 ### 多项目防串台、双轨久别感知、7 天陈旧话头折叠与七处深层缺陷收口
