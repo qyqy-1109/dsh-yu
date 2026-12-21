@@ -305,3 +305,52 @@ test('0.84.3 回归：单故障码/专名短句放行（401/Surflare）、泛词
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test('0.84.4 回归：同专名并列按主角度+时效破平局、「为什么连不上」静默留白、「难受」命中 episode 仍补轻通道', async () => {
+  const dir = await makeTempDir();
+  const storePath = join(dir, 'store.json');
+  try {
+    const store = new MemoryStore({ storePath, profile: 'companion', compactAt: 0 });
+    await store.open();
+    const now = Date.now();
+    const DAY = 86_400_000;
+
+    // 1) 同分 401 并列：旧条仅末尾顺带提 1 次 401 且被动曝光高 vs 新条句首主语且多次提 401
+    const oldSide = await store.write({
+      kind: 'world',
+      text: '六项功能验收清单全部收口：含样式调整、按钮迁移与裸请求偶发 401 检查',
+    });
+    const oldRow = store.byId(oldSide.id);
+    oldRow.createdAt = now - 20 * DAY;
+    oldRow.updatedAt = now - 20 * DAY;
+    oldRow.hits = 12;
+    oldRow.recallHits = 12;
+
+    const freshMain = await store.write({
+      kind: 'world',
+      text: '401 排查最新进展：断开代理后仍 401，冷却一过两号继续 401',
+    });
+    const rec401 = store.buildRecall('401 又来了是谁的问题', { now });
+    const world401 = rec401.blocks.find((b) => b.name === 'world');
+    assert.ok(world401 && world401.ids[0] === freshMain.id, '同分专名并列时，最新主角条目必须排在老曝光附带提及条目之前');
+
+    // 2) 「为什么连不上」不得拿「不上」捞无关条目
+    await store.write({ kind: 'world', text: '分层判据文档里写明某些旧规则已经用不上需要淘汰' });
+    const recConn = store.buildRecall('为什么连不上', { now });
+    assert.equal(recConn.gate.budget, 0, '「为什么连不上」无有效实词，budget 必须为 0');
+    assert.equal(recConn.blocks.some((b) => b.name === 'world'), false, '不得拿「不上」捞出无关 world');
+
+    // 3) 「难受」命中含「难受」的 episode 时，仍应温和补出不重复的 mood-context
+    await store.write({ kind: 'episode', text: '高光经历一', scene: '日常', significance: 5 });
+    await store.write({ kind: 'episode', text: '高光经历二', scene: '日常', significance: 4 });
+    const epSad = await store.write({ kind: 'episode', text: '之前有一次熬夜完特别难受聊了好久', scene: '深夜', significance: 2 });
+    const warmLife = await store.write({ kind: 'fact', text: '喜欢下班后喝热热的柚子茶放松', explicit: true });
+    const recSad = store.buildRecall('难受', { now });
+    assert.ok(recSad.blocks.some((b) => b.name === 'episodes-recall' && b.ids.includes(epSad.id)));
+    assert.equal(recSad.gate.moodChannel, true, '「难受」命中 episode 后仍应打开熟人轻通道补近况');
+    const sadMood = recSad.blocks.find((b) => b.name === 'mood-context');
+    assert.ok(sadMood && sadMood.ids.includes(warmLife.id) && !sadMood.ids.includes(epSad.id), '轻通道应补生活近况且不与已唤起 episode 重复');
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
